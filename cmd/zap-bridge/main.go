@@ -1,0 +1,324 @@
+// Command zap-bridge links a dedicated WhatsApp number, stores the messages of a few
+// allowed groups and calls an Orca bot webhook when someone asks for it.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/mdp/qrterminal/v3"
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/types/events"
+
+	"github.com/v1cferr/zap-bridge/internal/bridge"
+	"github.com/v1cferr/zap-bridge/internal/config"
+	"github.com/v1cferr/zap-bridge/internal/store"
+	"github.com/v1cferr/zap-bridge/internal/wa"
+)
+
+// exitRelink is the exit status when the session is gone and a human must run
+// `zap-bridge login` again. The systemd unit does not restart on it.
+const exitRelink = 3
+
+var errRelink = errors.New("no active WhatsApp session (never linked, logged out or replaced); run `zap-bridge login`")
+
+const usage = `zap-bridge: WhatsApp group bridge for an Orca bot
+
+Usage:
+  zap-bridge login  [flags]   link this device by scanning a QR code
+  zap-bridge groups [flags]   list the groups the bot is in, with their JIDs
+  zap-bridge run    [flags]   run the bridge
+
+Flags:
+`
+
+type options struct {
+	configPath string
+	logLevel   string
+}
+
+func main() {
+	if len(os.Args) < 2 || os.Args[1] == "-h" || os.Args[1] == "--help" || os.Args[1] == "help" {
+		fmt.Fprint(os.Stderr, usage)
+		newFlags(&options{}).PrintDefaults()
+		os.Exit(2)
+	}
+	cmd := os.Args[1]
+	var opts options
+	fs := newFlags(&opts)
+	_ = fs.Parse(os.Args[2:])
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var err error
+	switch cmd {
+	case "login":
+		err = runLogin(ctx, opts)
+	case "groups":
+		err = runGroups(ctx, opts)
+	case "run":
+		err = runBridge(ctx, opts)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", cmd, usage)
+		fs.PrintDefaults()
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "zap-bridge:", err)
+		if errors.Is(err, errRelink) {
+			os.Exit(exitRelink)
+		}
+		os.Exit(1)
+	}
+}
+
+func newFlags(o *options) *flag.FlagSet {
+	fs := flag.NewFlagSet("zap-bridge", flag.ExitOnError)
+	fs.StringVar(&o.configPath, "config", config.DefaultPath(), "path to config.toml")
+	fs.StringVar(&o.logLevel, "log-level", "INFO", "whatsmeow log level: DEBUG, INFO, WARN or ERROR")
+	return fs
+}
+
+// openClient loads the config and opens the WhatsApp session.
+func openClient(ctx context.Context, opts options) (*config.Config, *whatsmeow.Client, func(), error) {
+	cfg, err := config.Load(opts.configPath)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	cli, container, err := wa.Open(ctx, cfg.StateDir, opts.logLevel)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	closeFn := func() {
+		cli.Disconnect()
+		_ = container.Close()
+	}
+	return cfg, cli, closeFn, nil
+}
+
+func runLogin(ctx context.Context, opts options) error {
+	cfg, cli, closeFn, err := openClient(ctx, opts)
+	if err != nil {
+		return err
+	}
+	defer closeFn()
+	if cli.Store.ID != nil {
+		fmt.Printf("Already linked as %s. Unlink the device in WhatsApp and delete %s to start over.\n",
+			cli.Store.ID.ToNonAD(), filepath.Join(cfg.StateDir, wa.SessionDBName))
+		return nil
+	}
+	connected := make(chan struct{}, 1)
+	cli.AddEventHandler(func(evt any) {
+		if _, ok := evt.(*events.Connected); ok {
+			select {
+			case connected <- struct{}{}:
+			default:
+			}
+		}
+	})
+	qrChan, err := cli.GetQRChannel(ctx)
+	if err != nil {
+		return err
+	}
+	if err := cli.Connect(); err != nil {
+		return err
+	}
+	fmt.Println("On the bot's phone: WhatsApp > Settings > Linked devices > Link a device, then scan:")
+	for item := range qrChan {
+		switch item.Event {
+		case whatsmeow.QRChannelEventCode:
+			fmt.Println()
+			qrterminal.GenerateHalfBlock(item.Code, qrterminal.L, os.Stdout)
+			fmt.Printf("(code refreshes in %s)\n", item.Timeout.Round(time.Second))
+		case whatsmeow.QRChannelEventPasskeyRequest, whatsmeow.QRChannelEventPasskeyResponse:
+			fmt.Println("WhatsApp asked for a passkey confirmation; confirm it on the phone.")
+		case whatsmeow.QRChannelSuccess.Event:
+			fmt.Printf("Linked as %s. Waiting for the first sync...\n", cli.Store.ID.ToNonAD())
+			select {
+			case <-connected:
+			case <-time.After(30 * time.Second):
+			case <-ctx.Done():
+			}
+			fmt.Println("Done. Next: `zap-bridge groups` to find the group JIDs for config.toml.")
+			return nil
+		case whatsmeow.QRChannelEventError:
+			return fmt.Errorf("pairing failed: %w", item.Error)
+		default:
+			return fmt.Errorf("pairing failed: %s", item.Event)
+		}
+	}
+	return ctx.Err()
+}
+
+// connectAndWait connects and blocks until the socket is ready.
+func connectAndWait(ctx context.Context, cli *whatsmeow.Client) error {
+	if cli.Store.ID == nil {
+		return errors.New("not linked yet; run `zap-bridge login` first")
+	}
+	ready := make(chan struct{}, 1)
+	cli.AddEventHandler(func(evt any) {
+		if _, ok := evt.(*events.Connected); ok {
+			select {
+			case ready <- struct{}{}:
+			default:
+			}
+		}
+	})
+	if err := cli.Connect(); err != nil {
+		return err
+	}
+	select {
+	case <-ready:
+		return nil
+	case <-time.After(60 * time.Second):
+		return errors.New("timed out waiting for the WhatsApp connection")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func runGroups(ctx context.Context, opts options) error {
+	cfg, cli, closeFn, err := openClient(ctx, opts)
+	if err != nil {
+		return err
+	}
+	defer closeFn()
+	allowed, err := bridge.ParseJIDSet(cfg.AllowedGroups)
+	if err != nil {
+		return fmt.Errorf("config allowed_groups: %w", err)
+	}
+	if err := connectAndWait(ctx, cli); err != nil {
+		return err
+	}
+	groups, err := cli.GetJoinedGroups(ctx)
+	if err != nil {
+		return err
+	}
+	sort.Slice(groups, func(i, j int) bool { return groups[i].Name < groups[j].Name })
+	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "JID\tNAME\tMEMBERS\tALLOWED")
+	for _, g := range groups {
+		mark := ""
+		if allowed.Has(g.JID) {
+			mark = "yes"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\n", g.JID, g.Name, len(g.Participants), mark)
+	}
+	return tw.Flush()
+}
+
+func runBridge(ctx context.Context, opts options) error {
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	cfg, err := config.Load(opts.configPath)
+	if err != nil {
+		return err
+	}
+	if err := cfg.ValidateForRun(); err != nil {
+		return err
+	}
+	groups, err := bridge.ParseJIDSet(cfg.AllowedGroups)
+	if err != nil {
+		return fmt.Errorf("config allowed_groups: %w", err)
+	}
+	senders, err := bridge.ParseJIDSet(cfg.AllowedSenders)
+	if err != nil {
+		return fmt.Errorf("config allowed_senders: %w", err)
+	}
+	if len(senders) == 0 {
+		logger.Warn("allowed_senders is empty: messages are stored but nobody can call the bot")
+	}
+
+	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
+		return err
+	}
+	st, err := store.Open(filepath.Join(cfg.StateDir, "messages.db"))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	rawCli, container, err := wa.Open(ctx, cfg.StateDir, opts.logLevel)
+	if err != nil {
+		return err
+	}
+	defer container.Close()
+	if rawCli.Store.ID == nil {
+		return errRelink
+	}
+	cli := wa.NewClient(rawCli)
+
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	b := &bridge.Bridge{
+		WA: cli, Store: st, Groups: groups, Senders: senders, Prefix: cfg.Prefix,
+		Notifier: bridge.NewWebhook(cfg.WebhookURL, logger), Log: logger,
+	}
+	b.Start(ctx)
+	cli.AddEventHandler(func(evt any) {
+		switch e := evt.(type) {
+		case *events.Connected:
+			logger.Info("whatsapp connected", "as", cli.Store.ID.ToNonAD().String())
+		case *events.Disconnected:
+			logger.Warn("whatsapp disconnected; whatsmeow will reconnect with backoff")
+		case *events.LoggedOut:
+			logger.Error("whatsapp logged this device out", "reason", e.Reason.String())
+			cancel(errRelink)
+		case *events.StreamReplaced:
+			// Another client took over this session. Reconnecting would fight it.
+			logger.Error("whatsapp session opened elsewhere (stream replaced)")
+			cancel(errRelink)
+		case *events.TemporaryBan:
+			logger.Error("whatsapp temporary ban", "detail", e.String())
+		case *events.GroupInfo:
+			if e.Name != nil {
+				cli.ForgetGroupName(e.JID)
+			}
+		default:
+			b.HandleEvent(evt)
+		}
+	})
+
+	ln, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Handler: b.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			cancel(fmt.Errorf("http server: %w", err))
+		}
+	}()
+	logger.Info("http api listening", "addr", ln.Addr().String())
+
+	// Connect once; from here on whatsmeow owns reconnection (see wa.Open).
+	if err := cli.Connect(); err != nil {
+		return fmt.Errorf("connect: %w", err)
+	}
+	<-ctx.Done()
+
+	logger.Info("shutting down")
+	shutdownCtx, done := context.WithTimeout(context.Background(), 10*time.Second)
+	defer done()
+	_ = srv.Shutdown(shutdownCtx)
+	cli.Disconnect()
+	b.Wait()
+
+	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+		return cause
+	}
+	return nil
+}
