@@ -29,6 +29,9 @@
         };
       });
 
+      homeManagerModules.default = import ./nix/hm-module.nix self;
+      nixosModules.default = import ./nix/nixos-module.nix self;
+
       formatter = forAllSystems (pkgs: pkgs.nixfmt);
     };
 }
