@@ -303,6 +303,15 @@ func TestMessagesAndHealth(t *testing.T) {
 	if rec, _ := doJSON(t, b.Handler(), "POST", "/messages", ""); rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST /messages: want 405, got %d", rec.Code)
 	}
+	// Rows of a group that is no longer allowed are not served.
+	if err := b.Store.Save(context.Background(), store.Message{Chat: otherGroup.String(), ID: "OLD", Sender: "x", Timestamp: time.Now(), Kind: KindText}); err != nil {
+		t.Fatal(err)
+	}
+	rec, out = doJSON(t, b.Handler(), "GET", "/messages", "")
+	msgs, _ = out["messages"].([]any)
+	if rec.Code != http.StatusOK || len(msgs) != 2 {
+		t.Fatalf("all chats: want the 2 allowed messages, got %d %v", rec.Code, out)
+	}
 	rec, out = doJSON(t, b.Handler(), "GET", "/healthz", "")
 	if rec.Code != http.StatusOK || out["ok"] != true {
 		t.Fatalf("healthz: %d %v", rec.Code, out)

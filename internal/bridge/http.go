@@ -142,6 +142,14 @@ func (b *Bridge) handleMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// A group dropped from the allowlist keeps its old rows; do not serve them.
+	allowed := msgs[:0]
+	for _, m := range msgs {
+		if jid, err := types.ParseJID(m.Chat); err == nil && b.Groups.Has(jid) {
+			allowed = append(allowed, m)
+		}
+	}
+	msgs = allowed
 	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs})
 }
 
