@@ -1,0 +1,27 @@
+# zap-bridge configuration. Copy to ~/.config/zap-bridge/config.toml (chmod 600).
+# Never commit the real file: webhook_url is a secret.
+
+# Groups the bridge stores and answers in. Get the JIDs from `zap-bridge groups`.
+allowed_groups = [
+  "120363000000000000@g.us",
+]
+
+# People allowed to call the bot. Phone JIDs and LIDs are both accepted; list both
+# forms of the same person if you know them. Everyone else is stored but ignored.
+allowed_senders = [
+  "5511999999999@s.whatsapp.net",
+  # "123456789012345@lid",
+]
+
+# Command prefix, matched case-insensitively after leading spaces. Default "/zap".
+prefix = "/zap"
+
+# Orca bot webhook that receives every trigger. Secret. Leave it out here and set
+# ZAP_BRIDGE_WEBHOOK_URL instead (for example in a systemd EnvironmentFile).
+# webhook_url = "https://example.invalid/hooks/REPLACE_ME"
+
+# Local HTTP API. Must be a loopback address. Default "127.0.0.1:8787".
+listen = "127.0.0.1:8787"
+
+# Session DB and messages.db. Default $XDG_STATE_HOME/zap-bridge (~/.local/state/zap-bridge).
+# state_dir = "/home/you/.local/state/zap-bridge"
