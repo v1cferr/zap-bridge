@@ -1,0 +1,11 @@
+# Build output
+/zap-bridge
+/result
+/result-*
+
+# Local config and state: never commit (holds the webhook secret and the WhatsApp session)
+config.toml
+*.db
+*.db-shm
+*.db-wal
+.env

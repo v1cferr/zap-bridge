@@ -1,0 +1,5 @@
+# Tables must be aligned, with leading and trailing pipes.
+MD060:
+  style: aligned
+MD055:
+  style: leading_and_trailing
