@@ -1,0 +1,176 @@
+package bridge
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.mau.fi/whatsmeow/types"
+
+	"github.com/v1cferr/zap-bridge/internal/store"
+)
+
+// Limits for GET /messages.
+const (
+	DefaultListLimit = 50
+	MaxListLimit     = 500
+)
+
+// SendRequest is the body of POST /send.
+type SendRequest struct {
+	Chat    string `json:"chat"`
+	Text    string `json:"text"`
+	QuoteID string `json:"quote_id,omitempty"`
+}
+
+// SendResponse is the reply to a successful POST /send.
+type SendResponse struct {
+	ID        string    `json:"id"`
+	Timestamp time.Time `json:"timestamp"`
+}
+
+// Handler returns the HTTP API. It has no authentication: bind it to loopback only.
+func (b *Bridge) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /send", b.handleSend)
+	mux.HandleFunc("GET /messages", b.handleMessages)
+	mux.HandleFunc("GET /healthz", b.handleHealth)
+	return mux
+}
+
+func (b *Bridge) handleSend(w http.ResponseWriter, r *http.Request) {
+	var req SendRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	chat, err := types.ParseJID(strings.TrimSpace(req.Chat))
+	if err != nil || req.Chat == "" {
+		writeError(w, http.StatusBadRequest, "chat must be a group JID")
+		return
+	}
+	// The allowlist check comes first: nothing else about the request matters if the
+	// chat is not one the bridge is allowed to speak in.
+	if !b.Groups.Has(chat) {
+		b.Log.Warn("send refused: chat not allowed", "chat", chat.String())
+		writeError(w, http.StatusForbidden, "chat is not in allowed_groups")
+		return
+	}
+	if strings.TrimSpace(req.Text) == "" {
+		writeError(w, http.StatusBadRequest, "text is empty")
+		return
+	}
+
+	ctx := r.Context()
+	var quote *store.Message
+	if req.QuoteID != "" {
+		q, err := b.Store.Get(ctx, chat.String(), req.QuoteID)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "quote_id is not a stored message of this chat")
+			return
+		} else if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		quote = &q
+	}
+
+	id, err := b.WA.SendText(ctx, chat, req.Text, quote)
+	if err != nil {
+		b.Log.Error("send", "chat", chat.String(), "err", err)
+		writeError(w, http.StatusBadGateway, "whatsapp send failed: "+err.Error())
+		return
+	}
+	now := time.Now().UTC()
+	if err := b.Store.Save(ctx, store.Message{
+		Chat: chat.String(), ID: id, Sender: ownSender(b.WA.OwnJIDs()), SenderName: "zap-bridge",
+		Timestamp: now, Text: req.Text, QuotedID: req.QuoteID, Kind: KindText,
+	}); err != nil {
+		b.Log.Error("store sent message", "chat", chat.String(), "id", id, "err", err)
+	}
+
+	if quote != nil {
+		sender, err := types.ParseJID(quote.Sender)
+		if err == nil {
+			err = b.WA.React(ctx, chat, sender, quote.ID, "")
+		}
+		if err != nil {
+			b.Log.Warn("clear pending reaction", "chat", chat.String(), "id", quote.ID, "err", err)
+		}
+	}
+	writeJSON(w, http.StatusOK, SendResponse{ID: id, Timestamp: now})
+}
+
+func (b *Bridge) handleMessages(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	query := store.ListQuery{Chat: strings.TrimSpace(q.Get("chat")), Limit: DefaultListLimit}
+	if query.Chat != "" {
+		chat, err := types.ParseJID(query.Chat)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "chat must be a JID")
+			return
+		}
+		if !b.Groups.Has(chat) {
+			writeError(w, http.StatusForbidden, "chat is not in allowed_groups")
+			return
+		}
+		query.Chat = chat.String()
+	}
+	if s := q.Get("since"); s != "" {
+		since, err := parseSince(s)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "since must be RFC 3339 or unix seconds")
+			return
+		}
+		query.Since = since
+	}
+	if s := q.Get("limit"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "limit must be a positive integer")
+			return
+		}
+		query.Limit = min(n, MaxListLimit)
+	}
+	msgs, err := b.Store.List(r.Context(), query)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs})
+}
+
+func (b *Bridge) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "connected": b.WA.IsConnected()})
+}
+
+func parseSince(s string) (time.Time, error) {
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return time.Unix(n, 0), nil
+	}
+	return time.Parse(time.RFC3339, s)
+}
+
+func ownSender(own []types.JID) string {
+	for _, jid := range own {
+		if !jid.IsEmpty() {
+			return jid.ToNonAD().String()
+		}
+	}
+	return ""
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}

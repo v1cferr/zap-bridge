@@ -1,0 +1,310 @@
+package bridge
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/v1cferr/zap-bridge/internal/store"
+)
+
+var (
+	allowedGroup = types.NewJID("120363000000000001", types.GroupServer)
+	otherGroup   = types.NewJID("120363000000000002", types.GroupServer)
+	botPhone     = types.NewJID("5511900000000", types.DefaultUserServer)
+	botLID       = types.NewJID("90000000000001", types.HiddenUserServer)
+	alicePhone   = types.NewJID("5511911111111", types.DefaultUserServer)
+	aliceLID     = types.NewJID("91111111111111", types.HiddenUserServer)
+	bobPhone     = types.NewJID("5511922222222", types.DefaultUserServer)
+)
+
+type reaction struct {
+	chat, sender types.JID
+	id, emoji    string
+}
+
+type sent struct {
+	chat  types.JID
+	text  string
+	quote *store.Message
+}
+
+type fakeWA struct {
+	mu        sync.Mutex
+	reactions []reaction
+	sent      []sent
+}
+
+func (f *fakeWA) OwnJIDs() []types.JID { return []types.JID{botPhone, botLID} }
+func (f *fakeWA) IsConnected() bool    { return true }
+func (f *fakeWA) GroupName(context.Context, types.JID) string {
+	return "Family"
+}
+
+func (f *fakeWA) SendText(_ context.Context, chat types.JID, text string, quote *store.Message) (types.MessageID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sent = append(f.sent, sent{chat, text, quote})
+	return "SENT1", nil
+}
+
+func (f *fakeWA) React(_ context.Context, chat, sender types.JID, id types.MessageID, emoji string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reactions = append(f.reactions, reaction{chat, sender, id, emoji})
+	return nil
+}
+
+type fakeNotifier struct {
+	mu   sync.Mutex
+	sent []TriggerPayload
+}
+
+func (f *fakeNotifier) Send(_ context.Context, p TriggerPayload) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sent = append(f.sent, p)
+	return nil
+}
+
+func newTestBridge(t *testing.T) (*Bridge, *fakeWA, *fakeNotifier) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "messages.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	groups, _ := ParseJIDSet([]string{allowedGroup.String()})
+	// Alice is allowed by phone JID only; her LID-addressed messages match via SenderAlt.
+	senders, _ := ParseJIDSet([]string{alicePhone.String()})
+	wa, nt := &fakeWA{}, &fakeNotifier{}
+	b := &Bridge{
+		WA: wa, Store: st, Groups: groups, Senders: senders, Prefix: "/zap", Notifier: nt,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	b.Start(context.Background())
+	return b, wa, nt
+}
+
+func textMsg(chat, sender types.JID, id, text string) *events.Message {
+	return &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{Chat: chat, Sender: sender, IsGroup: chat.Server == types.GroupServer},
+			ID:            id,
+			PushName:      "Alice",
+			Timestamp:     time.Unix(1_700_000_000, 0),
+		},
+		Message: &waE2E.Message{Conversation: proto.String(text)},
+	}
+}
+
+func extMsg(chat, sender types.JID, id, text string, ctxInfo *waE2E.ContextInfo) *events.Message {
+	evt := textMsg(chat, sender, id, text)
+	evt.Message = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text: proto.String(text), ContextInfo: ctxInfo,
+	}}
+	return evt
+}
+
+func stored(t *testing.T, b *Bridge, chat types.JID) int {
+	t.Helper()
+	msgs, err := b.Store.List(context.Background(), store.ListQuery{Chat: chat.String(), Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(msgs)
+}
+
+func TestIgnoresMessagesOutsideAllowedGroups(t *testing.T) {
+	b, wa, nt := newTestBridge(t)
+	b.HandleMessage(context.Background(), textMsg(otherGroup, alicePhone, "M1", "/zap hello"))
+	b.HandleMessage(context.Background(), textMsg(alicePhone, alicePhone, "M2", "/zap in a DM"))
+	b.Wait()
+	if stored(t, b, otherGroup) != 0 || stored(t, b, alicePhone) != 0 {
+		t.Fatal("messages outside allowed groups must not be stored")
+	}
+	if len(nt.sent) != 0 || len(wa.reactions) != 0 {
+		t.Fatal("messages outside allowed groups must not trigger")
+	}
+}
+
+func TestStoresAllowedGroupWithoutTrigger(t *testing.T) {
+	b, _, nt := newTestBridge(t)
+	b.HandleMessage(context.Background(), textMsg(allowedGroup, bobPhone, "M1", "good morning"))
+	b.HandleMessage(context.Background(), textMsg(allowedGroup, alicePhone, "M2", "no prefix here"))
+	b.Wait()
+	if n := stored(t, b, allowedGroup); n != 2 {
+		t.Fatalf("want 2 stored, got %d", n)
+	}
+	if len(nt.sent) != 0 {
+		t.Fatal("plain messages must not trigger")
+	}
+}
+
+func TestTriggers(t *testing.T) {
+	quoteBot := &waE2E.ContextInfo{StanzaID: proto.String("BOTMSG"), Participant: proto.String(botPhone.String())}
+	quoteBotLID := &waE2E.ContextInfo{StanzaID: proto.String("BOTMSG"), Participant: proto.String(botLID.String())}
+	quoteBob := &waE2E.ContextInfo{StanzaID: proto.String("BOBMSG"), Participant: proto.String(bobPhone.String())}
+	mentionBot := &waE2E.ContextInfo{MentionedJID: []string{botPhone.String()}}
+	mentionBotLID := &waE2E.ContextInfo{MentionedJID: []string{botLID.String()}}
+	mentionBob := &waE2E.ContextInfo{MentionedJID: []string{bobPhone.String()}}
+
+	lidAlice := textMsg(allowedGroup, aliceLID, "X", "/zap via lid")
+	lidAlice.Info.AddressingMode = types.AddressingModeLID
+	lidAlice.Info.SenderAlt = alicePhone
+
+	fromMe := textMsg(allowedGroup, botPhone, "X", "/zap talking to myself")
+	fromMe.Info.IsFromMe = true
+
+	cases := []struct {
+		name string
+		evt  *events.Message
+		want bool
+	}{
+		{"prefix", textMsg(allowedGroup, alicePhone, "X", "/zap what is for dinner?"), true},
+		{"prefix upper case with leading spaces", textMsg(allowedGroup, alicePhone, "X", "   /ZAP hi"), true},
+		{"prefix inside a word", textMsg(allowedGroup, alicePhone, "X", "/zapper"), false},
+		{"mention by phone JID", extMsg(allowedGroup, alicePhone, "X", "@bot hi", mentionBot), true},
+		{"mention by LID", extMsg(allowedGroup, alicePhone, "X", "@bot hi", mentionBotLID), true},
+		{"mention of someone else", extMsg(allowedGroup, alicePhone, "X", "@bob hi", mentionBob), false},
+		{"reply to the bot", extMsg(allowedGroup, alicePhone, "X", "and tomorrow?", quoteBot), true},
+		{"reply to the bot by LID", extMsg(allowedGroup, alicePhone, "X", "and tomorrow?", quoteBotLID), true},
+		{"reply to someone else", extMsg(allowedGroup, alicePhone, "X", "agreed", quoteBob), false},
+		{"allowed sender via SenderAlt", lidAlice, true},
+		{"not allowed sender with prefix", textMsg(allowedGroup, bobPhone, "X", "/zap hi"), false},
+		{"not allowed sender mentioning the bot", extMsg(allowedGroup, bobPhone, "X", "@bot hi", mentionBot), false},
+		{"not allowed sender replying to the bot", extMsg(allowedGroup, bobPhone, "X", "thanks", quoteBot), false},
+		{"own message", fromMe, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			b, wa, nt := newTestBridge(t)
+			b.HandleMessage(context.Background(), c.evt)
+			b.Wait()
+			if stored(t, b, allowedGroup) != 1 {
+				t.Fatal("message from an allowed group must be stored")
+			}
+			if got := len(nt.sent) == 1; got != c.want {
+				t.Fatalf("triggered=%v, want %v", got, c.want)
+			}
+			if !c.want {
+				if len(wa.reactions) != 0 {
+					t.Fatal("no reaction expected")
+				}
+				return
+			}
+			if len(wa.reactions) != 1 || wa.reactions[0].emoji != PendingReaction || wa.reactions[0].id != "X" {
+				t.Fatalf("want one pending reaction on X, got %+v", wa.reactions)
+			}
+			p := nt.sent[0]
+			if p.Chat != allowedGroup.String() || p.ChatName != "Family" || p.ID != "X" ||
+				p.Text == "" || p.SenderName != "Alice" || p.Timestamp.IsZero() {
+				t.Fatalf("unexpected payload %+v", p)
+			}
+		})
+	}
+}
+
+func doJSON(t *testing.T, h http.Handler, method, target, body string) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec, out
+}
+
+func TestSendRefusesChatNotAllowed(t *testing.T) {
+	b, wa, _ := newTestBridge(t)
+	for _, chat := range []string{otherGroup.String(), alicePhone.String()} {
+		rec, _ := doJSON(t, b.Handler(), "POST", "/send", `{"chat":"`+chat+`","text":"hi"}`)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s: want 403, got %d", chat, rec.Code)
+		}
+	}
+	if len(wa.sent) != 0 {
+		t.Fatal("nothing may be sent to a chat outside the allowlist")
+	}
+}
+
+func TestSendBadRequests(t *testing.T) {
+	b, wa, _ := newTestBridge(t)
+	for _, body := range []string{
+		`not json`,
+		`{"text":"no chat"}`,
+		`{"chat":"` + allowedGroup.String() + `","text":"   "}`,
+		`{"chat":"` + allowedGroup.String() + `","text":"hi","extra":1}`,
+	} {
+		if rec, _ := doJSON(t, b.Handler(), "POST", "/send", body); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: want 400, got %d", body, rec.Code)
+		}
+	}
+	rec, _ := doJSON(t, b.Handler(), "POST", "/send", `{"chat":"`+allowedGroup.String()+`","text":"hi","quote_id":"MISSING"}`)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("unknown quote_id: want 404, got %d", rec.Code)
+	}
+	if len(wa.sent) != 0 {
+		t.Fatal("bad requests must not send")
+	}
+}
+
+func TestSendQuotesAndClearsReaction(t *testing.T) {
+	b, wa, _ := newTestBridge(t)
+	b.HandleMessage(context.Background(), textMsg(allowedGroup, alicePhone, "Q1", "/zap question"))
+	b.Wait()
+
+	rec, out := doJSON(t, b.Handler(), "POST", "/send",
+		`{"chat":"`+allowedGroup.String()+`","text":"answer","quote_id":"Q1"}`)
+	if rec.Code != http.StatusOK || out["id"] != "SENT1" {
+		t.Fatalf("want 200 with id, got %d %v", rec.Code, out)
+	}
+	if len(wa.sent) != 1 || wa.sent[0].quote == nil || wa.sent[0].quote.ID != "Q1" || wa.sent[0].text != "answer" {
+		t.Fatalf("unexpected send %+v", wa.sent)
+	}
+	last := wa.reactions[len(wa.reactions)-1]
+	if last.emoji != "" || last.id != "Q1" || last.sender != alicePhone {
+		t.Fatalf("pending reaction must be cleared on Q1, got %+v", last)
+	}
+	if n := stored(t, b, allowedGroup); n != 2 {
+		t.Fatalf("sent message must be stored too, got %d messages", n)
+	}
+}
+
+func TestMessagesAndHealth(t *testing.T) {
+	b, _, _ := newTestBridge(t)
+	b.HandleMessage(context.Background(), textMsg(allowedGroup, bobPhone, "M1", "one"))
+	b.HandleMessage(context.Background(), textMsg(allowedGroup, bobPhone, "M2", "two"))
+
+	rec, out := doJSON(t, b.Handler(), "GET", "/messages?chat="+allowedGroup.String()+"&limit=1", "")
+	msgs, _ := out["messages"].([]any)
+	if rec.Code != http.StatusOK || len(msgs) != 1 {
+		t.Fatalf("want 1 message, got %d %v", rec.Code, out)
+	}
+	if rec, _ := doJSON(t, b.Handler(), "GET", "/messages?chat="+otherGroup.String(), ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("other chat: want 403, got %d", rec.Code)
+	}
+	if rec, _ := doJSON(t, b.Handler(), "GET", "/messages?since=yesterday", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad since: want 400, got %d", rec.Code)
+	}
+	if rec, _ := doJSON(t, b.Handler(), "POST", "/messages", ""); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /messages: want 405, got %d", rec.Code)
+	}
+	rec, out = doJSON(t, b.Handler(), "GET", "/healthz", "")
+	if rec.Code != http.StatusOK || out["ok"] != true {
+		t.Fatalf("healthz: %d %v", rec.Code, out)
+	}
+}
