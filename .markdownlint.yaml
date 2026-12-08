@@ -3,3 +3,9 @@ MD060:
   style: aligned
 MD055:
   style: leading_and_trailing
+
+# Prose wraps at 100; tables and code blocks may be wider.
+MD013:
+  line_length: 100
+  tables: false
+  code_blocks: false
