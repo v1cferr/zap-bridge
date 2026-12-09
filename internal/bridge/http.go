@@ -150,6 +150,16 @@ func (b *Bridge) handleMessages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	msgs = allowed
+	if b.Media != nil {
+		for i := range msgs {
+			if !isMediaKind(msgs[i].Kind) {
+				continue
+			}
+			if item, err := b.Store.GetMedia(r.Context(), msgs[i].Chat, msgs[i].ID); err == nil {
+				msgs[i].Media = item.Summary()
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs})
 }
 

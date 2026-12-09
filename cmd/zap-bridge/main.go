@@ -332,6 +332,11 @@ func runBridge(ctx context.Context, opts options) error {
 		WA: cli, Policy: policy, Store: st, Senders: senders, Prefix: cfg.Prefix,
 		Notifier: bridge.NewWebhook(cfg.WebhookURL, logger), Log: logger,
 		RefusalText: cfg.RefusalText,
+		Media: &bridge.Media{
+			Store: st, DL: cli, Dir: filepath.Join(cfg.StateDir, "media"),
+			MaxBytes: cfg.MediaMaxBytes(), Stickers: cfg.DownloadStickers,
+			Interval: bridge.DefaultDownloadInterval, Log: logger,
+		},
 	}
 	b.Start(ctx)
 	cli.AddEventHandler(func(evt any) {

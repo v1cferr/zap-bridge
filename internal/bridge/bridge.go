@@ -55,6 +55,8 @@ type Bridge struct {
 	Log      *slog.Logger
 	// RefusalText answers a call in a group the policy refuses. Empty disables it.
 	RefusalText string
+	// Media downloads the media of active groups. Nil disables media handling.
+	Media *Media
 
 	// ctx bounds the background work started by HandleMessage.
 	ctx context.Context
@@ -62,6 +64,8 @@ type Bridge struct {
 
 	refusalMu sync.Mutex
 	refused   map[types.JID]time.Time
+
+	resumeOnce sync.Once
 }
 
 // Start sets the context for background trigger work. Call it before handling events.
@@ -84,6 +88,15 @@ func (b *Bridge) HandleEvent(evt any) {
 	case *events.Connected:
 		// Group events sent while the bridge was offline are not replayed.
 		b.Policy.ForgetAll()
+		if b.Media != nil {
+			b.resumeOnce.Do(func() {
+				b.wg.Add(1)
+				go func() {
+					defer b.wg.Done()
+					b.Media.ResumePending(b.ctx)
+				}()
+			})
+		}
 	}
 }
 
@@ -117,6 +130,13 @@ func (b *Bridge) HandleMessage(ctx context.Context, evt *events.Message) {
 	}
 	if err := b.Store.Save(ctx, m); err != nil {
 		b.Log.Error("store message", "chat", m.Chat, "id", m.ID, "err", err)
+	}
+	if b.Media != nil && isMediaKind(content.kind) {
+		b.wg.Add(1)
+		go func() {
+			defer b.wg.Done()
+			b.saveMedia(ctx, info, evt.Message)
+		}()
 	}
 	if !b.isTrigger(info, content) {
 		return
@@ -177,6 +197,28 @@ func (b *Bridge) refuse(ctx context.Context, info types.MessageInfo, c content, 
 			b.Log.Warn("send refusal", "chat", chat.String(), "err", err)
 		}
 	}()
+}
+
+// saveMedia records and downloads the media of a new message.
+func (b *Bridge) saveMedia(ctx context.Context, info types.MessageInfo, msg *waE2E.Message) {
+	ref := MediaRef{Chat: info.Chat, Sender: info.Sender, ID: info.ID, FromMe: info.IsFromMe}
+	if _, ok, err := b.Media.Record(ctx, ref, info.Timestamp, msg); err != nil {
+		b.Log.Error("record media", "chat", info.Chat.String(), "id", info.ID, "err", err)
+		return
+	} else if !ok {
+		return
+	}
+	if _, err := b.Media.Download(ctx, ref, msg); err != nil {
+		b.Log.Warn("download media", "chat", info.Chat.String(), "id", info.ID, "err", err)
+	}
+}
+
+func isMediaKind(kind string) bool {
+	switch kind {
+	case KindImage, KindVideo, KindAudio, KindDocument, KindSticker:
+		return true
+	}
+	return false
 }
 
 func (b *Bridge) handleTrigger(ctx context.Context, info types.MessageInfo, m store.Message) {
@@ -244,6 +286,12 @@ func extract(msg *waE2E.Message) (content, bool) {
 		c.kind, ctxInfo = KindAudio, msg.GetAudioMessage().GetContextInfo()
 	case msg.DocumentMessage != nil:
 		m := msg.GetDocumentMessage()
+		c.kind, c.text, ctxInfo = KindDocument, m.GetCaption(), m.GetContextInfo()
+		if c.text == "" {
+			c.text = m.GetFileName()
+		}
+	case msg.GetDocumentWithCaptionMessage().GetMessage().GetDocumentMessage() != nil:
+		m := msg.GetDocumentWithCaptionMessage().GetMessage().GetDocumentMessage()
 		c.kind, c.text, ctxInfo = KindDocument, m.GetCaption(), m.GetContextInfo()
 		if c.text == "" {
 			c.text = m.GetFileName()
