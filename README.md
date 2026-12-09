@@ -69,6 +69,20 @@ zap-bridge keeps a single long-lived connection:
 - On other crashes the systemd unit restarts slowly: 60 s between attempts and at most 5 starts
   in 30 minutes, then it stays down until someone looks.
 
+## Commands
+
+| Command                                  | What it does                                                     |
+| ---------------------------------------- | ---------------------------------------------------------------- |
+| `zap-bridge login`                       | Link the bot's number by scanning a QR code in the terminal.     |
+| `zap-bridge join <link-or-code>...`      | Join groups through invite links; one result line per link.      |
+| `zap-bridge groups`                      | List the groups the bot is in, with JIDs and allowlist status.   |
+| `zap-bridge run`                         | Run the bridge: store messages, call the webhook, serve the API. |
+
+All commands take `-config <path>` and `-log-level DEBUG|INFO|WARN|ERROR`. The one-shot
+commands (`login`, `join`, `groups`) wait for WhatsApp's background sync to settle before they
+disconnect, usually a few seconds and at most 20 s (60 s right after `login`), so the session
+is left complete and no errors are logged on the way out.
+
 ## Setup
 
 Requirements: Nix with flakes (or Go 1.26+), and a phone with the bot's WhatsApp number.
@@ -90,9 +104,28 @@ zap-bridge login
 On the bot's phone open WhatsApp › Settings › Linked devices › Link a device and scan the QR
 code printed in the terminal. The session is saved to `~/.local/state/zap-bridge/session.db`.
 
-### 3. Find the group JIDs
+### 3. Add the bot by invite link
 
-Add the bot's number to the family groups, then:
+In each family group, a group admin opens the group info › Invite via link › Copy link, and
+sends you the link. Then join all of them in one go:
+
+```sh
+zap-bridge join https://chat.whatsapp.com/AbCdEf... https://chat.whatsapp.com/GhIjKl...
+```
+
+```text
+JOINED 120363000000000000@g.us Family
+ALREADY 120363000000000001@g.us Cousins
+FAILED https://chat.whatsapp.com/MnOpQr... invite link revoked
+```
+
+Bare codes (the part after `chat.whatsapp.com/`) work too. `join` waits 5 s between joins to
+stay low-volume, keeps going past failures and exits non-zero if any link failed. Groups that
+require admin approval need an admin to accept the request on the phone. Treat invite links
+as secrets: anyone holding one can join the group. Adding the bot's number to the groups by
+hand works as well.
+
+### 4. Find the group JIDs
 
 ```sh
 zap-bridge groups
@@ -103,7 +136,7 @@ JID                      NAME       MEMBERS  ALLOWED
 120363000000000000@g.us  Family     12
 ```
 
-### 4. Write the config
+### 5. Write the config
 
 ```sh
 mkdir -p ~/.config/zap-bridge
@@ -128,14 +161,14 @@ To find a sender's JID, look at the `sender` field in `GET /messages` after they
 group. In groups using LID addressing the sender is a `…@lid`; listing the phone JID still works
 when WhatsApp provides it as the alternative address, but listing both is the safest.
 
-### 5. Run
+### 6. Run
 
 ```sh
 zap-bridge run
 curl -s localhost:8787/healthz
 ```
 
-### 6. Run it as a service (NixOS / home-manager)
+### 7. Run it as a service (NixOS / home-manager)
 
 The flake exports `homeManagerModules.default` and `nixosModules.default`. Both define
 `services.zap-bridge` and a systemd **user** unit `zap-bridge.service`.
