@@ -10,7 +10,9 @@ groups and:
 2. when an allowed person calls the bot, reacts ⏳ to the message and POSTs it to the Orca
    bot's webhook;
 3. exposes a localhost-only HTTP API the Orca bot uses to read recent messages and to send its
-   answer, which also clears the ⏳.
+   answer, which also clears the ⏳;
+4. downloads the media (images, documents, videos, audio) of the active groups, transcribes
+   audio and extracts video frames, so the bot can answer from them too (see [Media](#media)).
 
 ```text
 WhatsApp group ──► zap-bridge ──(webhook POST)──► Orca bot
@@ -80,6 +82,10 @@ be used to make the bot spam a group. A group whose lookup failed gets no refusa
 - **Local state.** The WhatsApp session (`session.db`) and the message log (`messages.db`)
   live in `~/.local/state/zap-bridge/`, created with mode `0700`. Anyone who can read
   `session.db` can act as the bot, so treat it like a password.
+- **Media stays local.** Downloaded media, thumbnails, video frames and transcripts live in
+  `~/.local/state/zap-bridge/media/` (directories `0700`, files `0600`) and in `messages.db`.
+  Transcription runs locally with whisper.cpp; nothing is uploaded anywhere. The only way out
+  is the localhost API, which the Orca bot uses to read the files it describes.
 - **One stable connection.** See below.
 
 ### Connection stability and ban risk
@@ -177,17 +183,22 @@ chmod 600 ~/.config/zap-bridge/config.toml
 $EDITOR ~/.config/zap-bridge/config.toml
 ```
 
-| Key               | Default                     | Meaning                                                      |
-| ----------------- | --------------------------- | ------------------------------------------------------------ |
-| `group_policy`    | `allowlist`                 | `allowlist` or `owner_admin` (see above).                    |
-| `owner`           | (required for owner_admin)  | The owner's phone JID and LID, for `owner_admin`.            |
-| `allowed_groups`  | (required for allowlist)    | Group JIDs (`…@g.us`) always served.                         |
-| `allowed_senders` | empty (nobody can trigger)  | Phone JIDs (`…@s.whatsapp.net`) and/or LIDs (`…@lid`).       |
-| `refusal_text`    | "Só funciono em grupos…"    | Reply to a call in a group that is not active (owner_admin). |
-| `prefix`          | `/zap`                      | Command prefix.                                              |
-| `webhook_url`     | (required)                  | Orca bot webhook. Secret. `ZAP_BRIDGE_WEBHOOK_URL` wins.     |
-| `listen`          | `127.0.0.1:8787`            | HTTP API address. Loopback only.                             |
-| `state_dir`       | `~/.local/state/zap-bridge` | Session and message databases (`$XDG_STATE_HOME` honored).   |
+| Key                   | Default                     | Meaning                                                       |
+| --------------------- | --------------------------- | ------------------------------------------------------------- |
+| `group_policy`        | `allowlist`                 | `allowlist` or `owner_admin` (see above).                     |
+| `owner`               | (required for owner_admin)  | The owner's phone JID and LID, for `owner_admin`.             |
+| `allowed_groups`      | (required for allowlist)    | Group JIDs (`…@g.us`) always served.                          |
+| `allowed_senders`     | empty (nobody can trigger)  | Phone JIDs (`…@s.whatsapp.net`) and/or LIDs (`…@lid`).        |
+| `refusal_text`        | "Só funciono em grupos…"    | Reply to a call in a group that is not active (owner_admin).  |
+| `prefix`              | `/zap`                      | Command prefix.                                               |
+| `webhook_url`         | (required)                  | Orca bot webhook. Secret. `ZAP_BRIDGE_WEBHOOK_URL` wins.      |
+| `listen`              | `127.0.0.1:8787`            | HTTP API address. Loopback only.                              |
+| `state_dir`           | `~/.local/state/zap-bridge` | Session and message databases (`$XDG_STATE_HOME` honored).    |
+| `media_max_mb`        | `64`                        | Largest media file downloaded, in MB.                         |
+| `download_stickers`   | `false`                     | Also download stickers.                                       |
+| `whisper_model`       | empty (no transcripts)      | whisper.cpp ggml model path. `ZAP_BRIDGE_WHISPER_MODEL` wins. |
+| `transcribe_language` | `pt`                        | whisper language code (`pt`, `en`, …, or `auto`).             |
+| `video_frames`        | `4`                         | Evenly spaced frames extracted from each video (1-32).        |
 
 The config path defaults to `$XDG_CONFIG_HOME/zap-bridge/config.toml`
 (`~/.config/zap-bridge/config.toml`); override it with `-config <path>` on any command.
@@ -232,6 +243,8 @@ With home-manager, import the module and enable it:
     # so the secret is not copied into the world-readable store.
     environmentFile = "-/home/me/.config/zap-bridge/env";
     # configFile = "/home/me/.config/zap-bridge/config.toml";  # default: XDG path
+    # Optional: whisper.cpp model for audio/video transcripts (see "Media").
+    # whisperModel = "/home/me/.local/state/zap-bridge/models/ggml-small.bin";
     # logLevel = "INFO";
   };
 }
@@ -259,6 +272,78 @@ journalctl --user -u zap-bridge -f
 If the service stops with status 3, the session is gone: run `zap-bridge login` and
 `systemctl --user restart zap-bridge`. To keep it running while you are logged out, enable
 lingering: `loginctl enable-linger $USER` (or `users.users.<name>.linger = true` on NixOS).
+
+## Media
+
+The groups carry photos, PDFs, voice notes and videos that the Orca bot cannot read from text
+alone. zap-bridge keeps a local copy of each item plus text the bot can use: a transcript for
+audio and video, frames for video, and a description the bot itself writes after looking at
+an image or a PDF.
+
+### What is stored where
+
+| What                           | Where                                                         |
+| ------------------------------ | ------------------------------------------------------------- |
+| Media file                     | `state_dir/media/<chat>/<id>.<ext>`                           |
+| Thumbnail of expired media     | `state_dir/media/<chat>/<id>.thumb.jpg`                       |
+| Video frames                   | `state_dir/media/<chat>/<id>.frames/<n>.jpg`                  |
+| Metadata, transcript, captions | `media` table of `messages.db`                                |
+
+Directories are `0700` and files `0600`. Nothing leaves the machine: see the
+[security model](#security-model).
+
+### How items get there
+
+- **New messages** in active groups: images, videos, audio (voice notes included) and
+  documents are downloaded as soon as they arrive. Stickers are skipped unless
+  `download_stickers = true`; files larger than `media_max_mb` are recorded as `failed`.
+- **History**: the Orca bot posts old media messages to `POST /media/fetch`. These items are
+  not in the messages table, only in the media table.
+- Downloads run one at a time, at least 2 s apart, through the bridge's single connection.
+  Downloads interrupted by a restart resume when it reconnects.
+- When WhatsApp's CDN no longer has a file (404/410), the bridge asks the phone to upload it
+  again (a media retry). If that fails too the item becomes `expired`, and the message's
+  embedded JPEG thumbnail, when it has one, is saved in its place.
+
+Download status (`status`): `pending`, `downloaded`, `expired` or `failed` (`error` says why).
+
+### Pre-processing
+
+A background worker processes downloaded audio and video one at a time. Its queue is the
+`processing` column, so it resumes after a restart.
+
+- **Audio and voice notes**: converted to 16 kHz WAV with ffmpeg and transcribed locally by
+  whisper.cpp (`whisper-cli`) in `transcribe_language` (default `pt`). Without a
+  `whisper_model` the item is marked `skipped`.
+- **Video**: `video_frames` (default 4) evenly spaced JPEG frames, plus a transcript of the
+  audio track. A video without audio keeps its frames; `processing_error` notes the missing
+  transcript.
+- **Images and documents**: nothing; the Orca bot reads images and PDFs itself and posts a
+  description. `.docx`, `.xlsx` and the like are only kept.
+
+Processing state (`processing`): `none`, `queued`, `running`, `done`, `skipped` or `failed`
+(`processing_error` says why).
+
+The Nix package puts `ffmpeg`, `ffprobe` and `whisper-cli` on the service's `PATH`. Without
+Nix, install ffmpeg and whisper.cpp yourself.
+
+### Whisper model
+
+whisper.cpp needs a ggml model file; none is bundled. For Portuguese, `ggml-small` (466 MB) is
+a good balance on a CPU; `ggml-medium` (1.5 GB) is more accurate and slower. Download one into
+the state dir:
+
+```sh
+mkdir -p ~/.local/state/zap-bridge/models
+curl -L --fail -o ~/.local/state/zap-bridge/models/ggml-small.bin \
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin
+# or, with whisper-cpp from nixpkgs (downloads into the current directory):
+#   cd ~/.local/state/zap-bridge/models && nix shell nixpkgs#whisper-cpp -c whisper-cpp-download-ggml-model small
+```
+
+Then set `whisper_model` in `config.toml`, or `services.zap-bridge.whisperModel` in the Nix
+module, to that path and restart the service. Items processed before the model existed stay
+`skipped`.
 
 ## Webhook payload
 
@@ -334,6 +419,103 @@ Each message:
 `location`, `contact`, `poll`, `other`. For a reaction, `text` is the emoji and `quoted_id` the
 message it reacts to. The bot's own replies are stored too, with `sender_name` `zap-bridge`.
 
+A message with a stored media item also carries a short summary:
+
+```json
+"media": {
+  "kind": "image",
+  "mime": "image/jpeg",
+  "path": "/home/me/.local/state/zap-bridge/media/120363000000000000@g.us/3EB0C767D26A1D8E6E2B.jpg",
+  "status": "downloaded",
+  "description": "A handwritten dinner menu for Saturday."
+}
+```
+
+`file_name` (documents) and `description` appear only when present. Use `GET /media` for the
+transcript and frames.
+
+### `POST /media/fetch`
+
+Downloads one historical media message.
+
+```json
+{
+  "chat": "120363000000000000@g.us",
+  "id": "3EB0C767D26A1D8E6E2B",
+  "sender": "5511999999999@s.whatsapp.net",
+  "timestamp": 1733700000,
+  "message_b64": "GqQBCj9odHRwczovL21tZy53aGF0c2FwcC5uZXQv..."
+}
+```
+
+`message_b64` is a serialized `waE2E.Message` protobuf in base64 (field 3 `imageMessage`, 7
+`documentMessage`, 8 `audioMessage`, 9 `videoMessage`, …, with `directPath`, `mediaKey`,
+`fileSHA256` and `fileEncSHA256`). `timestamp` is unix seconds or an RFC 3339 string. The
+request blocks until the download ends and returns the media item (below) with `status`
+`downloaded`, `expired` or `failed`.
+
+Re-posting an item that is `downloaded` or `expired` returns it without downloading again; a
+`failed` one is retried.
+
+| Status | When                                                                         |
+| ------ | ---------------------------------------------------------------------------- |
+| 400    | Bad JSON or base64, not a `waE2E.Message`, no media, or a sticker while off. |
+| 403    | `chat` is not an active group. Nothing is recorded or downloaded.            |
+| 503    | WhatsApp is not connected; try again later.                                  |
+
+### `GET /media?chat=&since=&status=&undescribed=&limit=`
+
+Returns `{"media": [...]}`, oldest first: the latest `limit` items newer than `since` (by
+message time), in active groups only.
+
+- `chat`: a group JID; must be active (403 otherwise). Omit for all active groups.
+- `since`: RFC 3339 time or unix seconds.
+- `status`: `pending`, `downloaded`, `expired` or `failed`.
+- `undescribed=1`: only items without a description (the bot's work list).
+- `limit`: default 50, max 500.
+
+Each item:
+
+```json
+{
+  "chat": "120363000000000000@g.us",
+  "id": "3EB0C767D26A1D8E6E2C",
+  "sender": "5511999999999@s.whatsapp.net",
+  "timestamp": "2026-12-08T22:15:04Z",
+  "kind": "video",
+  "mime": "video/mp4",
+  "caption": "Lunch at grandma's",
+  "size": 2483120,
+  "path": "/home/me/.local/state/zap-bridge/media/120363000000000000@g.us/3EB0C767D26A1D8E6E2C.mp4",
+  "status": "downloaded",
+  "processing": "done",
+  "transcript": "Olha quem chegou...",
+  "frames": [
+    "/home/me/.local/state/zap-bridge/media/120363000000000000@g.us/3EB0C767D26A1D8E6E2C.frames/0.jpg"
+  ],
+  "description": "Family lunch around a long table, about ten people.",
+  "described_at": "2026-12-09T10:00:00Z"
+}
+```
+
+Empty optional fields (`file_name`, `caption`, `error`, `processing_error`, `transcript`,
+`frames`, `description`, `described_at`) are left out.
+
+### `GET /media/file?chat=&id=&frame=`
+
+Serves the item's file with its MIME type: the media itself, the thumbnail when the item is
+`expired`, or video frame `n` (0-based) with `frame=n`. 403 for a group that is not active,
+404 for an unknown item or frame, or an item without a file.
+
+### `POST /media/description`
+
+```json
+{ "chat": "120363000000000000@g.us", "id": "3EB0C767D26A1D8E6E2B", "description": "A dinner menu." }
+```
+
+Stores the bot's description and sets `described_at`; returns the item. 400 for an empty
+description, 403 for a group that is not active, 404 for an unknown item.
+
 ### `GET /healthz`
 
 `200 {"ok": true, "connected": true|false}`.
@@ -353,8 +535,8 @@ so the handlers are tested with a fake client and never need a live connection.
 | Path                | Contents                                              |
 | ------------------- | ----------------------------------------------------- |
 | `cmd/zap-bridge`    | CLI: `login`, `join`, `groups`, `run`.                |
-| `internal/bridge`   | Group policy, filters, triggers, webhook, HTTP API.   |
+| `internal/bridge`   | Group policy, triggers, webhook, media, HTTP API.     |
 | `internal/config`   | `config.toml` loading and validation.                 |
-| `internal/store`    | `messages.db` (pure-Go SQLite).                       |
+| `internal/store`    | `messages.db`: messages and media (pure-Go SQLite).   |
 | `internal/wa`       | whatsmeow session and the `WAClient` adapter.         |
 | `nix/`              | Package and the home-manager / NixOS modules.         |
