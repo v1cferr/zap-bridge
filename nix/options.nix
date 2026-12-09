@@ -37,6 +37,18 @@ in
       '';
     };
 
+    whisperModel = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "/home/me/.local/state/zap-bridge/models/ggml-small.bin";
+      description = ''
+        Path to a whisper.cpp ggml model used to transcribe audio and video. Exported to
+        the service as ZAP_BRIDGE_WHISPER_MODEL, which overrides whisper_model in
+        config.toml. A string, so a large model is not copied into the Nix store.
+        When null (and config.toml sets none), media gets no transcripts.
+      '';
+    };
+
     logLevel = mkOption {
       type = types.enum [
         "DEBUG"
@@ -75,7 +87,10 @@ in
       PrivateTmp = true;
       UMask = "0077";
     }
-    // lib.optionalAttrs (cfg.environmentFile != null) { EnvironmentFile = cfg.environmentFile; };
+    // lib.optionalAttrs (cfg.environmentFile != null) { EnvironmentFile = cfg.environmentFile; }
+    // lib.optionalAttrs (cfg.whisperModel != null) {
+      Environment = "ZAP_BRIDGE_WHISPER_MODEL=${cfg.whisperModel}";
+    };
 
   unitConfig = {
     Description = "zap-bridge WhatsApp group bridge";
