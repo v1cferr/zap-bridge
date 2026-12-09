@@ -1,0 +1,293 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// Download statuses of a media item.
+const (
+	MediaPending    = "pending"    // recorded, not downloaded yet
+	MediaDownloaded = "downloaded" // the file is on disk
+	MediaExpired    = "expired"    // gone from WhatsApp's servers; Path is the thumbnail, if any
+	MediaFailed     = "failed"     // download failed for another reason (see Error)
+)
+
+// Processing states of a media item (transcripts and video frames).
+const (
+	ProcNone    = "none"    // nothing to do for this kind (images, documents)
+	ProcQueued  = "queued"  // waiting for the processing worker
+	ProcRunning = "running" // being processed; re-queued after a restart
+	ProcDone    = "done"    // finished; ProcError may hold a partial failure
+	ProcSkipped = "skipped" // not possible with this setup (for example no whisper model)
+	ProcFailed  = "failed"  // processing failed (see ProcError)
+)
+
+// Media is one media item (image, video, audio, document or sticker) of a group. It is
+// keyed by (chat, id) like a message, but the table is independent of messages: items
+// fetched from history never appear in the messages table.
+type Media struct {
+	Chat      string    `json:"chat"`
+	ID        string    `json:"id"`
+	Sender    string    `json:"sender"`
+	Timestamp time.Time `json:"timestamp"`
+	Kind      string    `json:"kind"`
+	Mime      string    `json:"mime"`
+	FileName  string    `json:"file_name,omitempty"`
+	Caption   string    `json:"caption,omitempty"`
+	// Size is the size announced by WhatsApp, in bytes.
+	Size int64 `json:"size"`
+	// Path is the local file: the media itself, or the thumbnail when Status is expired.
+	Path   string `json:"path,omitempty"`
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+
+	Processing  string    `json:"processing"`
+	ProcError   string    `json:"processing_error,omitempty"`
+	Transcript  string    `json:"transcript,omitempty"`
+	Frames      []string  `json:"frames,omitempty"`
+	Description string    `json:"description,omitempty"`
+	DescribedAt time.Time `json:"described_at,omitzero"`
+
+	// Raw is the serialized waE2E.Message the item came from. It holds the media key,
+	// so it never leaves the database; it lets a pending download resume after a restart.
+	Raw []byte `json:"-"`
+}
+
+// MediaSummary is the short form of a media item shown on GET /messages.
+type MediaSummary struct {
+	Kind        string `json:"kind"`
+	Mime        string `json:"mime"`
+	FileName    string `json:"file_name,omitempty"`
+	Path        string `json:"path,omitempty"`
+	Status      string `json:"status"`
+	Description string `json:"description,omitempty"`
+}
+
+// Summary returns the short form of m.
+func (m Media) Summary() *MediaSummary {
+	return &MediaSummary{Kind: m.Kind, Mime: m.Mime, FileName: m.FileName, Path: m.Path, Status: m.Status, Description: m.Description}
+}
+
+// ErrMediaNotFound is returned when a media item is not stored.
+var ErrMediaNotFound = errors.New("media not found")
+
+const mediaSchema = `
+CREATE TABLE IF NOT EXISTS media (
+	chat         TEXT    NOT NULL,
+	id           TEXT    NOT NULL,
+	sender       TEXT    NOT NULL DEFAULT '',
+	timestamp    INTEGER NOT NULL,
+	kind         TEXT    NOT NULL,
+	mime         TEXT    NOT NULL DEFAULT '',
+	file_name    TEXT    NOT NULL DEFAULT '',
+	caption      TEXT    NOT NULL DEFAULT '',
+	size         INTEGER NOT NULL DEFAULT 0,
+	path         TEXT    NOT NULL DEFAULT '',
+	status       TEXT    NOT NULL,
+	error        TEXT    NOT NULL DEFAULT '',
+	processing   TEXT    NOT NULL DEFAULT 'none',
+	proc_error   TEXT    NOT NULL DEFAULT '',
+	transcript   TEXT    NOT NULL DEFAULT '',
+	frames       TEXT    NOT NULL DEFAULT '[]',
+	description  TEXT    NOT NULL DEFAULT '',
+	described_at INTEGER NOT NULL DEFAULT 0,
+	raw          BLOB,
+	PRIMARY KEY (chat, id)
+);
+CREATE INDEX IF NOT EXISTS media_chat_ts ON media (chat, timestamp);
+CREATE INDEX IF NOT EXISTS media_processing ON media (processing);
+`
+
+const mediaColumns = `chat, id, sender, timestamp, kind, mime, file_name, caption, size, path,
+	status, error, processing, proc_error, transcript, frames, description, described_at, raw`
+
+// AddMedia records m when (chat, id) is not stored yet and reports whether it did. An
+// existing item is left alone, so a redelivered message or a repeated fetch is harmless.
+func (s *Store) AddMedia(ctx context.Context, m Media) (bool, error) {
+	if m.Status == "" {
+		m.Status = MediaPending
+	}
+	if m.Processing == "" {
+		m.Processing = ProcNone
+	}
+	frames, _ := json.Marshal(nonNil(m.Frames))
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO media (`+mediaColumns+`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (chat, id) DO NOTHING`,
+		m.Chat, m.ID, m.Sender, m.Timestamp.Unix(), m.Kind, m.Mime, m.FileName, m.Caption, m.Size, m.Path,
+		m.Status, m.Error, m.Processing, m.ProcError, m.Transcript, string(frames), m.Description,
+		unixOrZero(m.DescribedAt), m.Raw)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// GetMedia returns one media item.
+func (s *Store) GetMedia(ctx context.Context, chat, id string) (Media, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT `+mediaColumns+` FROM media WHERE chat = ? AND id = ?`, chat, id)
+	m, err := scanMedia(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Media{}, ErrMediaNotFound
+	}
+	return m, err
+}
+
+// SetMediaDownload records the outcome of a download and the processing it needs.
+// raw is kept only while the item may still be downloaded again.
+func (s *Store) SetMediaDownload(ctx context.Context, chat, id, status, errMsg, path, processing string, raw []byte) error {
+	return s.exec(ctx, `UPDATE media SET status = ?, error = ?, path = ?, processing = ?, proc_error = '', raw = ?
+		WHERE chat = ? AND id = ?`, status, errMsg, path, processing, raw, chat, id)
+}
+
+// SetMediaRaw replaces the stored message of an item that will be downloaded again.
+func (s *Store) SetMediaRaw(ctx context.Context, chat, id string, raw []byte) error {
+	return s.exec(ctx, `UPDATE media SET raw = ? WHERE chat = ? AND id = ?`, raw, chat, id)
+}
+
+// SetProcessing moves an item to a processing state.
+func (s *Store) SetProcessing(ctx context.Context, chat, id, state, errMsg string) error {
+	return s.exec(ctx, `UPDATE media SET processing = ?, proc_error = ? WHERE chat = ? AND id = ?`,
+		state, errMsg, chat, id)
+}
+
+// FinishProcessing stores the processing results and its final state.
+func (s *Store) FinishProcessing(ctx context.Context, chat, id, state, errMsg, transcript string, frames []string) error {
+	f, _ := json.Marshal(nonNil(frames))
+	return s.exec(ctx, `UPDATE media SET processing = ?, proc_error = ?, transcript = ?, frames = ?
+		WHERE chat = ? AND id = ?`, state, errMsg, transcript, string(f), chat, id)
+}
+
+// SetDescription stores the bot's description of an item.
+func (s *Store) SetDescription(ctx context.Context, chat, id, description string, at time.Time) error {
+	return s.exec(ctx, `UPDATE media SET description = ?, described_at = ? WHERE chat = ? AND id = ?`,
+		description, at.Unix(), chat, id)
+}
+
+// RequeueInterrupted moves items left running by a crash or restart back to queued.
+func (s *Store) RequeueInterrupted(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE media SET processing = ? WHERE processing = ?`, ProcQueued, ProcRunning)
+	return err
+}
+
+// NextQueued returns the oldest item waiting for processing, or ErrMediaNotFound.
+func (s *Store) NextQueued(ctx context.Context) (Media, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT `+mediaColumns+` FROM media WHERE processing = ?
+		ORDER BY timestamp, rowid LIMIT 1`, ProcQueued)
+	m, err := scanMedia(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Media{}, ErrMediaNotFound
+	}
+	return m, err
+}
+
+// PendingMedia returns the items still waiting for their download.
+func (s *Store) PendingMedia(ctx context.Context) ([]Media, error) {
+	return s.queryMedia(ctx, `SELECT `+mediaColumns+` FROM media WHERE status = ? ORDER BY timestamp, rowid`, MediaPending)
+}
+
+// MediaQuery filters ListMedia. Zero values mean "no filter".
+type MediaQuery struct {
+	Chat        string
+	Since       time.Time
+	Status      string
+	Undescribed bool
+	Limit       int
+}
+
+// ListMedia returns the latest Limit items newer than Since, oldest first.
+func (s *Store) ListMedia(ctx context.Context, q MediaQuery) ([]Media, error) {
+	query := `SELECT ` + mediaColumns + ` FROM media WHERE timestamp > ?`
+	args := []any{q.Since.Unix()}
+	if q.Since.IsZero() {
+		args[0] = int64(-1 << 62)
+	}
+	if q.Chat != "" {
+		query += ` AND chat = ?`
+		args = append(args, q.Chat)
+	}
+	if q.Status != "" {
+		query += ` AND status = ?`
+		args = append(args, q.Status)
+	}
+	if q.Undescribed {
+		query += ` AND description = ''`
+	}
+	query += ` ORDER BY timestamp DESC, rowid DESC LIMIT ?`
+	args = append(args, q.Limit)
+	out, err := s.queryMedia(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, nil
+}
+
+func (s *Store) queryMedia(ctx context.Context, query string, args ...any) ([]Media, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Media{}
+	for rows.Next() {
+		m, err := scanMedia(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) exec(ctx context.Context, query string, args ...any) error {
+	res, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrMediaNotFound
+	}
+	return nil
+}
+
+func scanMedia(r scanner) (Media, error) {
+	var m Media
+	var ts, described int64
+	var frames string
+	err := r.Scan(&m.Chat, &m.ID, &m.Sender, &ts, &m.Kind, &m.Mime, &m.FileName, &m.Caption, &m.Size, &m.Path,
+		&m.Status, &m.Error, &m.Processing, &m.ProcError, &m.Transcript, &frames, &m.Description, &described, &m.Raw)
+	if err != nil {
+		return Media{}, err
+	}
+	m.Timestamp = time.Unix(ts, 0).UTC()
+	if described != 0 {
+		m.DescribedAt = time.Unix(described, 0).UTC()
+	}
+	_ = json.Unmarshal([]byte(frames), &m.Frames)
+	return m, nil
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+func unixOrZero(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.Unix()
+}

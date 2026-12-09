@@ -21,6 +21,9 @@ type Message struct {
 	Text       string    `json:"text"`
 	QuotedID   string    `json:"quoted_id,omitempty"`
 	Kind       string    `json:"kind"`
+	// Media summarizes the message's media item, when one is stored. GET /messages
+	// fills it in; it is not a column of the messages table.
+	Media *MediaSummary `json:"media,omitempty"`
 }
 
 // ErrNotFound is returned by Get when the message is not stored.
@@ -57,7 +60,7 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.Exec(schema + mediaSchema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
 	}
