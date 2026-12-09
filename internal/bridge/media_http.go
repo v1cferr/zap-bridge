@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -130,4 +133,164 @@ func decodeB64(s string) ([]byte, error) {
 		}
 	}
 	return nil, errors.New("invalid base64")
+}
+
+// DescriptionRequest is the body of POST /media/description.
+type DescriptionRequest struct {
+	Chat        string `json:"chat"`
+	ID          string `json:"id"`
+	Description string `json:"description"`
+}
+
+var mediaStatuses = map[string]bool{
+	store.MediaPending: true, store.MediaDownloaded: true, store.MediaExpired: true, store.MediaFailed: true,
+}
+
+func (b *Bridge) handleMediaList(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	query := store.MediaQuery{Limit: DefaultListLimit}
+	if c := q.Get("chat"); c != "" {
+		chat, ok := b.activeChat(w, r, c)
+		if !ok {
+			return
+		}
+		query.Chat = chat.String()
+	}
+	if s := q.Get("since"); s != "" {
+		since, err := parseSince(s)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "since must be RFC 3339 or unix seconds")
+			return
+		}
+		query.Since = since
+	}
+	if s := q.Get("status"); s != "" {
+		if !mediaStatuses[s] {
+			writeError(w, http.StatusBadRequest, "status must be pending, downloaded, expired or failed")
+			return
+		}
+		query.Status = s
+	}
+	switch q.Get("undescribed") {
+	case "", "0", "false":
+	case "1", "true":
+		query.Undescribed = true
+	default:
+		writeError(w, http.StatusBadRequest, "undescribed must be 1 or 0")
+		return
+	}
+	if s := q.Get("limit"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "limit must be a positive integer")
+			return
+		}
+		query.Limit = min(n, MaxListLimit)
+	}
+	items, err := b.Store.ListMedia(r.Context(), query)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// A group that is no longer active keeps its old rows; do not serve them.
+	allowed := items[:0]
+	for _, m := range items {
+		if jid, err := types.ParseJID(m.Chat); err == nil && b.Policy.Status(r.Context(), jid).Active() {
+			allowed = append(allowed, m)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"media": allowed})
+}
+
+// mediaItem looks up the item named by the chat and id query parameters (or body
+// fields) of an active group. On failure it has already written the error response.
+func (b *Bridge) mediaItem(w http.ResponseWriter, r *http.Request, rawChat, id string) (store.Media, bool) {
+	chat, ok := b.activeChat(w, r, rawChat)
+	if !ok {
+		return store.Media{}, false
+	}
+	item, err := b.Store.GetMedia(r.Context(), chat.String(), strings.TrimSpace(id))
+	if errors.Is(err, store.ErrMediaNotFound) {
+		writeError(w, http.StatusNotFound, "no media item with this chat and id")
+		return store.Media{}, false
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return store.Media{}, false
+	}
+	return item, true
+}
+
+func (b *Bridge) handleMediaFile(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	item, ok := b.mediaItem(w, r, q.Get("chat"), q.Get("id"))
+	if !ok {
+		return
+	}
+	path, ctype := item.Path, item.Mime
+	if item.Status == store.MediaExpired {
+		ctype = "image/jpeg" // the thumbnail
+	}
+	if s := q.Get("frame"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 0 || n >= len(item.Frames) {
+			writeError(w, http.StatusNotFound, "no such frame")
+			return
+		}
+		path, ctype = item.Frames[n], "image/jpeg"
+	}
+	if path == "" {
+		writeError(w, http.StatusNotFound, "no file for this item (status "+item.Status+")")
+		return
+	}
+	// Only ever serve files under the media directory.
+	if rel, err := filepath.Rel(b.Media.Dir, path); err != nil || rel == ".." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) {
+		writeError(w, http.StatusForbidden, "file is outside the media directory")
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "file missing: "+err.Error())
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || fi.IsDir() {
+		writeError(w, http.StatusNotFound, "file missing")
+		return
+	}
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, filepath.Base(path), fi.ModTime(), f)
+}
+
+func (b *Bridge) handleMediaDescription(w http.ResponseWriter, r *http.Request) {
+	var req DescriptionRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	item, ok := b.mediaItem(w, r, req.Chat, req.ID)
+	if !ok {
+		return
+	}
+	desc := strings.TrimSpace(req.Description)
+	if desc == "" {
+		writeError(w, http.StatusBadRequest, "description is empty")
+		return
+	}
+	if err := b.Store.SetDescription(r.Context(), item.Chat, item.ID, desc, time.Now().UTC()); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	item, err := b.Store.GetMedia(r.Context(), item.Chat, item.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
 }
