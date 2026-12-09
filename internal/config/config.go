@@ -16,12 +16,22 @@ import (
 // It lets the secret live outside the file, for example in a systemd EnvironmentFile.
 const WebhookURLEnv = "ZAP_BRIDGE_WEBHOOK_URL"
 
+// WhisperModelEnv overrides whisper_model from the config file, so a NixOS or
+// home-manager module can set the model path without writing config.toml.
+const WhisperModelEnv = "ZAP_BRIDGE_WHISPER_MODEL"
+
 // Defaults applied when the config file leaves a field empty.
 const (
 	DefaultPrefix = "/zap"
 	DefaultListen = "127.0.0.1:8787"
 	// DefaultRefusalText is the reply to a call in a group the bridge does not serve.
 	DefaultRefusalText = "Só funciono em grupos em que o Victor é admin."
+	// DefaultMediaMaxMB is the largest media file downloaded, in megabytes.
+	DefaultMediaMaxMB = 64
+	// DefaultTranscribeLanguage is the whisper language for audio transcripts.
+	DefaultTranscribeLanguage = "pt"
+	// DefaultVideoFrames is how many frames are extracted from each video.
+	DefaultVideoFrames = 4
 )
 
 // Group policies: how the bridge decides which groups it serves.
@@ -56,6 +66,17 @@ type Config struct {
 	Listen string `toml:"listen"`
 	// StateDir holds the WhatsApp session and messages.db. Defaults to the XDG state dir.
 	StateDir string `toml:"state_dir"`
+
+	// MediaMaxMB is the largest media file downloaded, in megabytes.
+	MediaMaxMB int `toml:"media_max_mb"`
+	// DownloadStickers also downloads stickers; off by default.
+	DownloadStickers bool `toml:"download_stickers"`
+	// WhisperModel is the path of a whisper.cpp ggml model. Empty disables transcripts.
+	WhisperModel string `toml:"whisper_model"`
+	// TranscribeLanguage is the whisper language code ("pt", "en", "auto", ...).
+	TranscribeLanguage string `toml:"transcribe_language"`
+	// VideoFrames is how many evenly spaced frames are extracted from each video.
+	VideoFrames int `toml:"video_frames"`
 }
 
 // DefaultPath returns $XDG_CONFIG_HOME/zap-bridge/config.toml, falling back to
@@ -91,8 +112,23 @@ func Load(path string) (*Config, error) {
 	if env := os.Getenv(WebhookURLEnv); env != "" {
 		cfg.WebhookURL = env
 	}
+	if env := os.Getenv(WhisperModelEnv); env != "" {
+		cfg.WhisperModel = env
+	}
 	if cfg.Prefix == "" {
 		cfg.Prefix = DefaultPrefix
+	}
+	if cfg.MediaMaxMB == 0 {
+		cfg.MediaMaxMB = DefaultMediaMaxMB
+	}
+	if cfg.TranscribeLanguage == "" {
+		cfg.TranscribeLanguage = DefaultTranscribeLanguage
+	}
+	if cfg.VideoFrames == 0 {
+		cfg.VideoFrames = DefaultVideoFrames
+	}
+	if cfg.MediaMaxMB < 0 || cfg.VideoFrames < 0 || cfg.VideoFrames > 32 {
+		return nil, errors.New("config: media_max_mb must be positive and video_frames between 1 and 32")
 	}
 	if cfg.Listen == "" {
 		cfg.Listen = DefaultListen
@@ -152,3 +188,6 @@ func checkLoopback(addr string) error {
 	}
 	return nil
 }
+
+// MediaMaxBytes returns media_max_mb in bytes.
+func (c *Config) MediaMaxBytes() int64 { return int64(c.MediaMaxMB) << 20 }

@@ -44,3 +44,22 @@ listen = "127.0.0.1:8787"
 
 # Session DB and messages.db. Default $XDG_STATE_HOME/zap-bridge (~/.local/state/zap-bridge).
 # state_dir = "/home/you/.local/state/zap-bridge"
+
+# --- Media (images, documents, videos, audio) of active groups ----------------------------
+# Files are saved under state_dir/media/<chat>/ and never leave this machine.
+
+# Largest file downloaded, in MB. Default 64.
+# media_max_mb = 64
+
+# Also download stickers. Default false.
+# download_stickers = false
+
+# whisper.cpp ggml model for audio and video transcripts. Empty (default): no transcripts.
+# ZAP_BRIDGE_WHISPER_MODEL overrides it (the Nix modules' whisperModel option sets it).
+# whisper_model = "/home/you/.local/state/zap-bridge/models/ggml-small.bin"
+
+# Transcript language for whisper ("pt", "en", ..., or "auto"). Default "pt".
+# transcribe_language = "pt"
+
+# Evenly spaced frames extracted from each video (1-32). Default 4.
+# video_frames = 4

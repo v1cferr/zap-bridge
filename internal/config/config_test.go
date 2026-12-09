@@ -17,12 +17,17 @@ func writeConfig(t *testing.T, body string) string {
 
 func TestLoadDefaults(t *testing.T) {
 	t.Setenv(WebhookURLEnv, "")
+	t.Setenv(WhisperModelEnv, "")
 	cfg, err := Load(filepath.Join(t.TempDir(), "missing.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Prefix != DefaultPrefix || cfg.Listen != DefaultListen || cfg.StateDir == "" {
 		t.Fatalf("defaults not applied: %+v", cfg)
+	}
+	if cfg.MediaMaxMB != 64 || cfg.MediaMaxBytes() != 64<<20 || cfg.DownloadStickers ||
+		cfg.TranscribeLanguage != "pt" || cfg.VideoFrames != 4 || cfg.WhisperModel != "" {
+		t.Fatalf("media defaults not applied: %+v", cfg)
 	}
 	if err := cfg.ValidateForRun(); err == nil {
 		t.Fatal("empty config must not validate for run")
@@ -104,5 +109,31 @@ refusal_text = "nope"
 
 	if _, err := Load(writeConfig(t, `group_policy = "everyone"`)); err == nil {
 		t.Fatal("an unknown group_policy must be rejected")
+	}
+}
+
+func TestMediaConfig(t *testing.T) {
+	t.Setenv(WhisperModelEnv, "")
+	path := writeConfig(t, `
+media_max_mb = 16
+download_stickers = true
+whisper_model = "/models/ggml-small.bin"
+transcribe_language = "auto"
+video_frames = 6
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MediaMaxBytes() != 16<<20 || !cfg.DownloadStickers || cfg.WhisperModel != "/models/ggml-small.bin" ||
+		cfg.TranscribeLanguage != "auto" || cfg.VideoFrames != 6 {
+		t.Fatalf("unexpected media config: %+v", cfg)
+	}
+	t.Setenv(WhisperModelEnv, "/env/model.bin")
+	if cfg, err = Load(path); err != nil || cfg.WhisperModel != "/env/model.bin" {
+		t.Fatalf("env must override whisper_model: %v %+v", err, cfg)
+	}
+	if _, err := Load(writeConfig(t, "video_frames = 100\n")); err == nil {
+		t.Fatal("video_frames = 100 must be refused")
 	}
 }
