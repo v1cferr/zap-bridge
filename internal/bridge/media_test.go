@@ -153,3 +153,9 @@ func checkMode(t *testing.T, path string, want os.FileMode) {
 		t.Fatalf("%s: mode %s, want %s", path, got, fmt.Sprint(want))
 	}
 }
+
+func videoMessage() *waE2E.Message {
+	return &waE2E.Message{VideoMessage: &waE2E.VideoMessage{
+		Mimetype: proto.String("video/mp4"), FileLength: proto.Uint64(8), DirectPath: proto.String("/v/v"),
+	}}
+}

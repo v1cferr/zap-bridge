@@ -337,6 +337,13 @@ func runBridge(ctx context.Context, opts options) error {
 			MaxBytes: cfg.MediaMaxBytes(), Stickers: cfg.DownloadStickers,
 			Interval: bridge.DefaultDownloadInterval, Log: logger,
 		},
+		Processor: &bridge.Processor{
+			Store: st, Exec: bridge.OSExec{}, WhisperModel: cfg.WhisperModel,
+			Language: cfg.TranscribeLanguage, Frames: cfg.VideoFrames, Log: logger,
+		},
+	}
+	if cfg.WhisperModel == "" {
+		logger.Info("whisper_model is not set: audio and video get no transcripts")
 	}
 	b.Start(ctx)
 	cli.AddEventHandler(func(evt any) {

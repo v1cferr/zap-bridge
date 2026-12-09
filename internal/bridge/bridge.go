@@ -57,6 +57,8 @@ type Bridge struct {
 	RefusalText string
 	// Media downloads the media of active groups. Nil disables media handling.
 	Media *Media
+	// Processor transcribes audio and extracts video frames in the background. Optional.
+	Processor *Processor
 
 	// ctx bounds the background work started by HandleMessage.
 	ctx context.Context
@@ -68,8 +70,22 @@ type Bridge struct {
 	resumeOnce sync.Once
 }
 
-// Start sets the context for background trigger work. Call it before handling events.
-func (b *Bridge) Start(ctx context.Context) { b.ctx = ctx }
+// Start sets the context for background work and starts the media processor, if
+// any. Call it before handling events.
+func (b *Bridge) Start(ctx context.Context) {
+	b.ctx = ctx
+	if b.Processor != nil {
+		b.Processor.Init()
+		if b.Media != nil {
+			b.Media.OnQueued = b.Processor.Kick
+		}
+		b.wg.Add(1)
+		go func() {
+			defer b.wg.Done()
+			b.Processor.Run(ctx)
+		}()
+	}
+}
 
 // Wait blocks until all in-flight trigger work has finished.
 func (b *Bridge) Wait() { b.wg.Wait() }
