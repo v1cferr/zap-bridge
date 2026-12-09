@@ -39,6 +39,8 @@ const usage = `zap-bridge: WhatsApp group bridge for an Orca bot
 
 Usage:
   zap-bridge login  [flags]   link this device by scanning a QR code
+  zap-bridge join   [flags] <link-or-code>...
+                              join groups through invite links (or bare codes)
   zap-bridge groups [flags]   list the groups the bot is in, with their JIDs
   zap-bridge run    [flags]   run the bridge
 
@@ -70,6 +72,8 @@ func main() {
 		err = runLogin(ctx, opts)
 	case "groups":
 		err = runGroups(ctx, opts)
+	case "join":
+		err = runJoin(ctx, opts, fs.Args())
 	case "run":
 		err = runBridge(ctx, opts)
 	default:
@@ -251,6 +255,28 @@ func runGroups(ctx context.Context, opts options) error {
 		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\n", g.JID, g.Name, len(g.Participants), mark)
 	}
 	return tw.Flush()
+}
+
+// joinDelay spaces out joins so the account stays low-volume.
+const joinDelay = 5 * time.Second
+
+func runJoin(ctx context.Context, opts options, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: zap-bridge join <invite-link-or-code>...")
+	}
+	sess, err := openSession(ctx, opts)
+	if err != nil {
+		return err
+	}
+	defer sess.close(ctx, settleMax)
+	if err := connectAndWait(ctx, sess.cli); err != nil {
+		return err
+	}
+	if failed := wa.Join(ctx, sess.cli, args, joinDelay, os.Stdout); failed > 0 {
+		return fmt.Errorf("%d of %d invite links failed", failed, len(args))
+	}
+	fmt.Fprintln(os.Stderr, "Next: `zap-bridge groups`, then add the JIDs to allowed_groups.")
+	return nil
 }
 
 func runBridge(ctx context.Context, opts options) error {
