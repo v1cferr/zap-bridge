@@ -10,9 +10,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/v1cferr/zap-bridge/internal/store"
 )
+
+// processRetryDelay is how long the worker waits after a database error.
+const processRetryDelay = 30 * time.Second
 
 // Exec runs an external program and returns its combined output. The processor runs
 // ffmpeg, ffprobe and whisper-cli only through it, so tests can fake them.
@@ -81,10 +85,16 @@ func (p *Processor) Run(ctx context.Context) {
 		if did && err == nil {
 			continue
 		}
+		// After an error, try again a little later rather than only on the next kick.
+		var retry <-chan time.Time
+		if err != nil {
+			retry = time.After(processRetryDelay)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-p.kickChan():
+		case <-retry:
 		}
 	}
 }
