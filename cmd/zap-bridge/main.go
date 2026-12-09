@@ -20,6 +20,7 @@ import (
 
 	"github.com/mdp/qrterminal/v3"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types/events"
 
 	"github.com/v1cferr/zap-bridge/internal/bridge"
@@ -92,29 +93,57 @@ func newFlags(o *options) *flag.FlagSet {
 	return fs
 }
 
-// openClient loads the config and opens the WhatsApp session.
-func openClient(ctx context.Context, opts options) (*config.Config, *whatsmeow.Client, func(), error) {
+// session is an open WhatsApp session for a one-shot command.
+type session struct {
+	cfg       *config.Config
+	cli       *whatsmeow.Client
+	container *sqlstore.Container
+	settler   *wa.Settler
+}
+
+// openSession loads the config and opens the WhatsApp session. The settler is
+// registered before anything connects, so it sees every event.
+func openSession(ctx context.Context, opts options) (*session, error) {
 	cfg, err := config.Load(opts.configPath)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	cli, container, err := wa.Open(ctx, cfg.StateDir, opts.logLevel)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
-	closeFn := func() {
-		cli.Disconnect()
-		_ = container.Close()
-	}
-	return cfg, cli, closeFn, nil
+	s := &session{cfg: cfg, cli: cli, container: container, settler: wa.NewSettler()}
+	cli.AddEventHandler(s.settler.Observe)
+	return s, nil
 }
 
+// close shuts the session down in order: let background sync finish (at most
+// settleMax), disconnect, give in-flight handlers a moment to return, and only then
+// close the database they write to.
+func (s *session) close(ctx context.Context, settleMax time.Duration) {
+	if s.cli.IsConnected() && settleMax > 0 {
+		s.settler.Wait(ctx, settleQuiet, settleMax)
+	}
+	s.cli.Disconnect()
+	time.Sleep(500 * time.Millisecond)
+	_ = s.container.Close()
+}
+
+// How long one-shot commands wait for background sync before disconnecting.
+const (
+	settleQuiet    = 3 * time.Second
+	settleMax      = 20 * time.Second
+	loginSettleMax = 60 * time.Second
+)
+
 func runLogin(ctx context.Context, opts options) error {
-	cfg, cli, closeFn, err := openClient(ctx, opts)
+	sess, err := openSession(ctx, opts)
 	if err != nil {
 		return err
 	}
-	defer closeFn()
+	settle := time.Duration(0)
+	defer func() { sess.close(ctx, settle) }()
+	cfg, cli := sess.cfg, sess.cli
 	if cli.Store.ID != nil {
 		fmt.Printf("Already linked as %s. Unlink the device in WhatsApp and delete %s to start over.\n",
 			cli.Store.ID.ToNonAD(), filepath.Join(cfg.StateDir, wa.SessionDBName))
@@ -152,6 +181,9 @@ func runLogin(ctx context.Context, opts options) error {
 			case <-time.After(30 * time.Second):
 			case <-ctx.Done():
 			}
+			// The first sync (contacts, app state) runs now; let it finish so the
+			// next command starts from a complete session.
+			settle = loginSettleMax
 			fmt.Println("Done. Next: `zap-bridge groups` to find the group JIDs for config.toml.")
 			return nil
 		case whatsmeow.QRChannelEventError:
@@ -191,11 +223,12 @@ func connectAndWait(ctx context.Context, cli *whatsmeow.Client) error {
 }
 
 func runGroups(ctx context.Context, opts options) error {
-	cfg, cli, closeFn, err := openClient(ctx, opts)
+	sess, err := openSession(ctx, opts)
 	if err != nil {
 		return err
 	}
-	defer closeFn()
+	defer sess.close(ctx, settleMax)
+	cfg, cli := sess.cfg, sess.cli
 	allowed, err := bridge.ParseJIDSet(cfg.AllowedGroups)
 	if err != nil {
 		return fmt.Errorf("config allowed_groups: %w", err)
