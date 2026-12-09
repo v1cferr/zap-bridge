@@ -46,7 +46,30 @@ type fakeWA struct {
 	mu        sync.Mutex
 	reactions []reaction
 	sent      []sent
+
+	// members are the groups the bot is in; any other group is ErrNotInGroup.
+	members map[types.JID][]types.GroupParticipant
+	// alts is the LID store: phone JID <-> LID, both directions.
+	alts    map[types.JID]types.JID
+	lookups int
+	lookErr error
 }
+
+func (f *fakeWA) GroupParticipants(_ context.Context, chat types.JID) ([]types.GroupParticipant, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lookups++
+	if f.lookErr != nil {
+		return nil, f.lookErr
+	}
+	m, ok := f.members[chat]
+	if !ok {
+		return nil, ErrNotInGroup
+	}
+	return m, nil
+}
+
+func (f *fakeWA) AltJID(_ context.Context, jid types.JID) types.JID { return f.alts[jid] }
 
 func (f *fakeWA) OwnJIDs() []types.JID { return []types.JID{botPhone, botLID} }
 func (f *fakeWA) IsConnected() bool    { return true }
@@ -91,9 +114,10 @@ func newTestBridge(t *testing.T) (*Bridge, *fakeWA, *fakeNotifier) {
 	// Alice is allowed by phone JID only; her LID-addressed messages match via SenderAlt.
 	senders, _ := ParseJIDSet([]string{alicePhone.String()})
 	wa, nt := &fakeWA{}, &fakeNotifier{}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	b := &Bridge{
-		WA: wa, Store: st, Groups: groups, Senders: senders, Prefix: "/zap", Notifier: nt,
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		WA: wa, Store: st, Senders: senders, Prefix: "/zap", Notifier: nt, Log: log,
+		Policy: &Policy{Mode: ModeAllowlist, Allow: groups, WA: wa, Log: log},
 	}
 	b.Start(context.Background())
 	return b, wa, nt

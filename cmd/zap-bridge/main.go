@@ -1,5 +1,5 @@
-// Command zap-bridge links a dedicated WhatsApp number, stores the messages of a few
-// allowed groups and calls an Orca bot webhook when someone asks for it.
+// Command zap-bridge links a dedicated WhatsApp number, stores the messages of the
+// groups it serves and calls an Orca bot webhook when someone asks for it.
 package main
 
 import (
@@ -233,9 +233,9 @@ func runGroups(ctx context.Context, opts options) error {
 	}
 	defer sess.close(ctx, settleMax)
 	cfg, cli := sess.cfg, sess.cli
-	allowed, err := bridge.ParseJIDSet(cfg.AllowedGroups)
+	policy, err := newPolicy(cfg, nil)
 	if err != nil {
-		return fmt.Errorf("config allowed_groups: %w", err)
+		return err
 	}
 	if err := connectAndWait(ctx, cli); err != nil {
 		return err
@@ -245,14 +245,16 @@ func runGroups(ctx context.Context, opts options) error {
 		return err
 	}
 	sort.Slice(groups, func(i, j int) bool { return groups[i].Name < groups[j].Name })
+	owner := policy.ExpandOwner(ctx, wa.NewClient(cli))
 	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "JID\tNAME\tMEMBERS\tALLOWED")
+	fmt.Fprintf(tw, "JID\tNAME\tMEMBERS\tACTIVE (%s)\n", cfg.GroupPolicy)
 	for _, g := range groups {
-		mark := ""
-		if allowed.Has(g.JID) {
-			mark = "yes"
+		status := policy.Classify(g.JID, g.Participants, owner)
+		mark := "no"
+		if status.Active() {
+			mark = "ACTIVE"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\n", g.JID, g.Name, len(g.Participants), mark)
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%s: %s\n", g.JID, g.Name, len(g.Participants), mark, status)
 	}
 	return tw.Flush()
 }
@@ -275,7 +277,7 @@ func runJoin(ctx context.Context, opts options, args []string) error {
 	if failed := wa.Join(ctx, sess.cli, args, joinDelay, os.Stdout); failed > 0 {
 		return fmt.Errorf("%d of %d invite links failed", failed, len(args))
 	}
-	fmt.Fprintln(os.Stderr, "Next: `zap-bridge groups`, then add the JIDs to allowed_groups.")
+	fmt.Fprintln(os.Stderr, "Next: `zap-bridge groups` to see which groups are active.")
 	return nil
 }
 
@@ -287,10 +289,6 @@ func runBridge(ctx context.Context, opts options) error {
 	}
 	if err := cfg.ValidateForRun(); err != nil {
 		return err
-	}
-	groups, err := bridge.ParseJIDSet(cfg.AllowedGroups)
-	if err != nil {
-		return fmt.Errorf("config allowed_groups: %w", err)
 	}
 	senders, err := bridge.ParseJIDSet(cfg.AllowedSenders)
 	if err != nil {
@@ -318,19 +316,29 @@ func runBridge(ctx context.Context, opts options) error {
 		return errRelink
 	}
 	cli := wa.NewClient(rawCli)
+	policy, err := newPolicy(cfg, logger)
+	if err != nil {
+		return err
+	}
+	policy.WA = cli
+	if policy.Mode == bridge.ModeOwnerAdmin {
+		logger.Warn("group_policy owner_admin: every group where the owner is an admin is stored and served")
+	}
 
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
 	b := &bridge.Bridge{
-		WA: cli, Store: st, Groups: groups, Senders: senders, Prefix: cfg.Prefix,
+		WA: cli, Policy: policy, Store: st, Senders: senders, Prefix: cfg.Prefix,
 		Notifier: bridge.NewWebhook(cfg.WebhookURL, logger), Log: logger,
+		RefusalText: cfg.RefusalText,
 	}
 	b.Start(ctx)
 	cli.AddEventHandler(func(evt any) {
 		switch e := evt.(type) {
 		case *events.Connected:
 			logger.Info("whatsapp connected", "as", cli.Store.ID.ToNonAD().String())
+			b.HandleEvent(evt)
 		case *events.Disconnected:
 			logger.Warn("whatsapp disconnected; whatsmeow will reconnect with backoff")
 		case *events.LoggedOut:
@@ -346,6 +354,7 @@ func runBridge(ctx context.Context, opts options) error {
 			if e.Name != nil {
 				cli.ForgetGroupName(e.JID)
 			}
+			b.HandleEvent(evt)
 		default:
 			b.HandleEvent(evt)
 		}
@@ -380,4 +389,18 @@ func runBridge(ctx context.Context, opts options) error {
 		return cause
 	}
 	return nil
+}
+
+// newPolicy builds the group policy from the config. The caller sets WA when the
+// policy has to look groups up.
+func newPolicy(cfg *config.Config, logger *slog.Logger) (*bridge.Policy, error) {
+	allow, err := bridge.ParseJIDSet(cfg.AllowedGroups)
+	if err != nil {
+		return nil, fmt.Errorf("config allowed_groups: %w", err)
+	}
+	owner, err := bridge.ParseJIDSet(cfg.Owner)
+	if err != nil {
+		return nil, fmt.Errorf("config owner: %w", err)
+	}
+	return &bridge.Policy{Mode: cfg.GroupPolicy, Allow: allow, Owner: owner, Log: logger}, nil
 }

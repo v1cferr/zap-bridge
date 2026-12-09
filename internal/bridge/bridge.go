@@ -7,6 +7,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
@@ -18,8 +19,13 @@ import (
 // PendingReaction is the reaction put on a message while the bot works on it.
 const PendingReaction = "⏳"
 
+// RefusalInterval is the minimum time between two refusals in the same group, so
+// nobody can use the refusal to make the bot spam a group.
+const RefusalInterval = time.Hour
+
 // WAClient is the part of the WhatsApp client the bridge needs.
 type WAClient interface {
+	GroupSource
 	// OwnJIDs returns the bot's own phone JID and LID (either may be empty).
 	OwnJIDs() []types.JID
 	// IsConnected reports whether the WhatsApp socket is up.
@@ -37,19 +43,25 @@ type Notifier interface {
 	Send(ctx context.Context, p TriggerPayload) error
 }
 
-// Bridge stores messages from allowed groups and turns calls to the bot into webhooks.
+// Bridge stores messages from active groups and turns calls to the bot into webhooks.
 type Bridge struct {
-	WA       WAClient
+	WA WAClient
+	// Policy decides which groups are active (served).
+	Policy   *Policy
 	Store    *store.Store
-	Groups   JIDSet
 	Senders  JIDSet
 	Prefix   string
 	Notifier Notifier
 	Log      *slog.Logger
+	// RefusalText answers a call in a group the policy refuses. Empty disables it.
+	RefusalText string
 
 	// ctx bounds the background work started by HandleMessage.
 	ctx context.Context
 	wg  sync.WaitGroup
+
+	refusalMu sync.Mutex
+	refused   map[types.JID]time.Time
 }
 
 // Start sets the context for background trigger work. Call it before handling events.
@@ -60,20 +72,37 @@ func (b *Bridge) Wait() { b.wg.Wait() }
 
 // HandleEvent is the whatsmeow event handler.
 func (b *Bridge) HandleEvent(evt any) {
-	if msg, ok := evt.(*events.Message); ok {
-		b.HandleMessage(b.ctx, msg)
+	switch e := evt.(type) {
+	case *events.Message:
+		b.HandleMessage(b.ctx, e)
+	case *events.GroupInfo:
+		// Membership and admin changes (and anything else about the group) can flip
+		// its status; look it up again on next use.
+		b.Policy.Forget(e.JID)
+	case *events.JoinedGroup:
+		b.Policy.Forget(e.JID)
+	case *events.Connected:
+		// Group events sent while the bridge was offline are not replayed.
+		b.Policy.ForgetAll()
 	}
 }
 
-// HandleMessage stores a message from an allowed group and, when it calls the bot,
-// reacts ⏳ and notifies the webhook in the background.
+// HandleMessage stores a message from an active group and, when it calls the bot,
+// reacts ⏳ and notifies the webhook in the background. In a group the policy
+// refuses, nothing is stored and a call to the bot gets the refusal reply.
 func (b *Bridge) HandleMessage(ctx context.Context, evt *events.Message) {
 	info := evt.Info
-	if !info.IsGroup || !b.Groups.Has(info.Chat) {
+	if !info.IsGroup {
 		return
 	}
 	content, ok := extract(evt.Message)
 	if !ok {
+		return
+	}
+	if status := b.Policy.Status(ctx, info.Chat); !status.Active() {
+		if status.Refusable() && b.callsBot(info, content) {
+			b.refuse(ctx, info, content, status)
+		}
 		return
 	}
 	m := store.Message{
@@ -104,16 +133,50 @@ func (b *Bridge) HandleMessage(ctx context.Context, evt *events.Message) {
 // checked by HandleMessage; the sender is checked next and only then the trigger, so
 // a mention of the bot or a reply to it never authorizes a sender off the allowlist.
 func (b *Bridge) isTrigger(info types.MessageInfo, c content) bool {
+	return b.Senders.Has(info.Sender, info.SenderAlt) && b.callsBot(info, c)
+}
+
+// callsBot reports whether a message is addressed to the bot (prefix, mention or
+// reply), whoever sent it.
+func (b *Bridge) callsBot(info types.MessageInfo, c content) bool {
 	if info.IsFromMe || c.text == "" || c.kind == KindReaction {
-		return false
-	}
-	if !b.Senders.Has(info.Sender, info.SenderAlt) {
 		return false
 	}
 	own := b.WA.OwnJIDs()
 	return HasPrefix(c.text, b.Prefix) ||
 		Mentions(c.mentioned, own...) ||
 		(c.quotedID != "" && c.quotedSender != "" && Mentions([]string{c.quotedSender}, own...))
+}
+
+// refuse replies once with RefusalText, quoting the call, unless the group was
+// already refused within RefusalInterval. It never reacts and never calls the webhook.
+func (b *Bridge) refuse(ctx context.Context, info types.MessageInfo, c content, status GroupStatus) {
+	if b.RefusalText == "" {
+		return
+	}
+	chat := normalize(info.Chat)
+	now := b.Policy.now()
+	b.refusalMu.Lock()
+	if last, ok := b.refused[chat]; ok && now.Sub(last) < RefusalInterval {
+		b.refusalMu.Unlock()
+		b.Log.Info("refusal rate-limited", "chat", chat.String(), "id", info.ID)
+		return
+	}
+	if b.refused == nil {
+		b.refused = map[types.JID]time.Time{}
+	}
+	b.refused[chat] = now
+	b.refusalMu.Unlock()
+
+	b.Log.Info("refusing call in inactive group", "chat", chat.String(), "id", info.ID, "status", status.String())
+	quote := &store.Message{Chat: chat.String(), ID: info.ID, Sender: info.Sender.ToNonAD().String(), Text: c.text}
+	b.wg.Add(1)
+	go func() {
+		defer b.wg.Done()
+		if _, err := b.WA.SendText(ctx, info.Chat, b.RefusalText, quote); err != nil {
+			b.Log.Warn("send refusal", "chat", chat.String(), "err", err)
+		}
+	}()
 }
 
 func (b *Bridge) handleTrigger(ctx context.Context, info types.MessageInfo, m store.Message) {

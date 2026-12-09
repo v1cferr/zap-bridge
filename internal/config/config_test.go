@@ -68,3 +68,41 @@ func TestListenMustBeLoopback(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupPolicy(t *testing.T) {
+	t.Setenv(WebhookURLEnv, "https://env.example/hook")
+	cfg, err := Load(writeConfig(t, `allowed_groups = ["120363000000000000@g.us"]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GroupPolicy != PolicyAllowlist || cfg.RefusalText != DefaultRefusalText {
+		t.Fatalf("an old config must keep the allowlist policy and get the default refusal: %+v", cfg)
+	}
+
+	cfg, err = Load(writeConfig(t, `
+group_policy = "owner_admin"
+owner = ["5511999999999@s.whatsapp.net", "123@lid"]
+refusal_text = "nope"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GroupPolicy != PolicyOwnerAdmin || len(cfg.Owner) != 2 || cfg.RefusalText != "nope" {
+		t.Fatalf("unexpected config: %+v", cfg)
+	}
+	if err := cfg.ValidateForRun(); err != nil {
+		t.Fatalf("owner_admin needs no allowed_groups: %v", err)
+	}
+
+	cfg, err = Load(writeConfig(t, `group_policy = "owner_admin"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.ValidateForRun(); err == nil {
+		t.Fatal("owner_admin without owner must not validate for run")
+	}
+
+	if _, err := Load(writeConfig(t, `group_policy = "everyone"`)); err == nil {
+		t.Fatal("an unknown group_policy must be rejected")
+	}
+}

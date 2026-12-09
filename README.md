@@ -6,7 +6,7 @@ zap-bridge logs into WhatsApp as a **dedicated bot number** (a WhatsApp Web mult
 linked device, via [whatsmeow](https://github.com/tulir/whatsmeow)), sits in a few family
 groups and:
 
-1. stores every message from the allowed groups in a local SQLite database;
+1. stores every message from the active groups in a local SQLite database;
 2. when an allowed person calls the bot, reacts ⏳ to the message and POSTs it to the Orca
    bot's webhook;
 3. exposes a localhost-only HTTP API the Orca bot uses to read recent messages and to send its
@@ -22,8 +22,9 @@ WhatsApp group ──► zap-bridge ──(webhook POST)──► Orca bot
 
 A message calls the bot only if all three checks pass, **in this order**:
 
-1. **Allowed group**: the chat is in `allowed_groups`. Anything else (other groups, direct
-   messages) is ignored and not stored.
+1. **Active group**: the group is served under the `group_policy` (see
+   [Which groups are active](#which-groups-are-active)). Anything else (other groups, direct
+   messages) is not stored.
 2. **Allowed sender**: the author is in `allowed_senders`, by phone JID or LID. Messages from
    other members are stored (as context) but never trigger.
 3. **Trigger**: one of
@@ -36,14 +37,40 @@ A message calls the bot only if all three checks pass, **in this order**:
 A mention or a reply only satisfies step 3. It never lets a sender who is not on the list
 through. The bot's own messages never trigger.
 
+## Which groups are active
+
+`group_policy` picks the rule:
+
+- **`allowlist`** (the default, so older configs keep working): exactly the groups in
+  `allowed_groups`. Other groups are ignored silently.
+- **`owner_admin`**: every group the bot is in where the owner (`owner`, the phone JID and the
+  LID of one person) is an admin or super admin, plus any group in `allowed_groups`.
+
+Under `owner_admin` the bridge looks the group up (`GetGroupInfo`) on first use and caches the
+answer. Any group event (members added or removed, promoted or demoted, the bot joining) and
+every reconnect drop the cached answer; it also expires after an hour, and a failed lookup is
+retried after a minute. The owner is matched by phone JID and by LID, including in
+LID-addressed groups, using WhatsApp's LID mapping when the member list only carries one form.
+
+In a group that is not active under `owner_admin`, nothing is stored. If **anyone** calls the
+bot there (prefix, mention or reply), it answers once, quoting the message, with
+`refusal_text` (default "Só funciono em grupos em que o Victor é admin."). It never reacts and
+never calls the webhook, and it refuses at most once per group per hour, so the refusal cannot
+be used to make the bot spam a group. A group whose lookup failed gets no refusal.
+
 ## Security model
 
 - **Dedicated number.** Link a number used only by the bot, never a personal account. If
   WhatsApp bans it, nothing else is lost.
-- **Allowlists, default deny.** Only `allowed_groups` are stored and answered in; only
-  `allowed_senders` can trigger. `POST /send` refuses (403) any chat outside `allowed_groups`,
-  before looking at the rest of the request, so a confused or compromised caller cannot make
-  the bot write anywhere else.
+- **Allowlists, default deny.** Only active groups are stored and answered in; only
+  `allowed_senders` can trigger. `POST /send` refuses (403) any chat that is not an active
+  group, before looking at the rest of the request, so a confused or compromised caller cannot
+  make the bot write anywhere else.
+- **`owner_admin` trade-off.** With `group_policy = "owner_admin"` the set of served groups is
+  no longer written down: the bridge stores every message of every group where the owner is an
+  admin and the bot is a member, and the Orca bot can read them through `GET /messages`. Anyone
+  who makes the owner an admin of a group and adds the bot turns that group on. Keep
+  `allowlist` if you want to approve each group explicitly.
 - **Localhost only.** The HTTP API has no authentication of its own. zap-bridge refuses to
   start if `listen` is not a loopback address (`127.0.0.1`, `::1` or `localhost`).
 - **Secrets stay out of git and the Nix store.** The webhook URL is the only secret. Put it in
@@ -75,7 +102,7 @@ zap-bridge keeps a single long-lived connection:
 | ---------------------------------------- | ---------------------------------------------------------------- |
 | `zap-bridge login`                       | Link the bot's number by scanning a QR code in the terminal.     |
 | `zap-bridge join <link-or-code>...`      | Join groups through invite links; one result line per link.      |
-| `zap-bridge groups`                      | List the groups the bot is in, with JIDs and allowlist status.   |
+| `zap-bridge groups`                      | List the groups the bot is in, with JIDs and whether active.     |
 | `zap-bridge run`                         | Run the bridge: store messages, call the webhook, serve the API. |
 
 All commands take `-config <path>` and `-log-level DEBUG|INFO|WARN|ERROR`. The one-shot
@@ -132,9 +159,14 @@ zap-bridge groups
 ```
 
 ```text
-JID                      NAME       MEMBERS  ALLOWED
-120363000000000000@g.us  Family     12
+JID                      NAME     MEMBERS  ACTIVE (owner_admin)
+120363000000000000@g.us  Family   12       ACTIVE: owner admin
+120363000000000001@g.us  Cousins  30       no: owner not admin
+120363000000000002@g.us  School   80       no: owner not in group
 ```
+
+The last column applies the configured `group_policy`: `ACTIVE: allowlist` for groups in
+`allowed_groups`, and `no: not in allowed_groups` for the others under `allowlist`.
 
 ### 5. Write the config
 
@@ -145,14 +177,17 @@ chmod 600 ~/.config/zap-bridge/config.toml
 $EDITOR ~/.config/zap-bridge/config.toml
 ```
 
-| Key               | Default                     | Meaning                                                    |
-| ----------------- | --------------------------- | ---------------------------------------------------------- |
-| `allowed_groups`  | (required)                  | Group JIDs (`…@g.us`) to store and answer in.              |
-| `allowed_senders` | empty (nobody can trigger)  | Phone JIDs (`…@s.whatsapp.net`) and/or LIDs (`…@lid`).     |
-| `prefix`          | `/zap`                      | Command prefix.                                            |
-| `webhook_url`     | (required)                  | Orca bot webhook. Secret. `ZAP_BRIDGE_WEBHOOK_URL` wins.   |
-| `listen`          | `127.0.0.1:8787`            | HTTP API address. Loopback only.                           |
-| `state_dir`       | `~/.local/state/zap-bridge` | Session and message databases (`$XDG_STATE_HOME` honored). |
+| Key               | Default                     | Meaning                                                      |
+| ----------------- | --------------------------- | ------------------------------------------------------------ |
+| `group_policy`    | `allowlist`                 | `allowlist` or `owner_admin` (see above).                    |
+| `owner`           | (required for owner_admin)  | The owner's phone JID and LID, for `owner_admin`.            |
+| `allowed_groups`  | (required for allowlist)    | Group JIDs (`…@g.us`) always served.                         |
+| `allowed_senders` | empty (nobody can trigger)  | Phone JIDs (`…@s.whatsapp.net`) and/or LIDs (`…@lid`).       |
+| `refusal_text`    | "Só funciono em grupos…"    | Reply to a call in a group that is not active (owner_admin). |
+| `prefix`          | `/zap`                      | Command prefix.                                              |
+| `webhook_url`     | (required)                  | Orca bot webhook. Secret. `ZAP_BRIDGE_WEBHOOK_URL` wins.     |
+| `listen`          | `127.0.0.1:8787`            | HTTP API address. Loopback only.                             |
+| `state_dir`       | `~/.local/state/zap-bridge` | Session and message databases (`$XDG_STATE_HOME` honored).   |
 
 The config path defaults to `$XDG_CONFIG_HOME/zap-bridge/config.toml`
 (`~/.config/zap-bridge/config.toml`); override it with `-config <path>` on any command.
@@ -267,7 +302,7 @@ quoted message. Returns `200 {"id": "<new message id>", "timestamp": "..."}`.
 | Status | When                                                        |
 | ------ | ----------------------------------------------------------- |
 | 400    | Bad JSON, unknown field, missing `chat` or empty `text`.    |
-| 403    | `chat` is not in `allowed_groups`. Nothing is sent.         |
+| 403    | `chat` is not an active group. Nothing is sent.             |
 | 404    | `quote_id` is not a stored message of that chat.            |
 | 502    | WhatsApp refused or failed to send.                         |
 
@@ -276,7 +311,7 @@ quoted message. Returns `200 {"id": "<new message id>", "timestamp": "..."}`.
 Read-only context. Returns `{"messages": [...]}`, oldest first: the latest `limit` messages
 newer than `since`.
 
-- `chat`: a group JID; must be allowed (403 otherwise). Omit for all allowed groups.
+- `chat`: a group JID; must be active (403 otherwise). Omit for all active groups.
 - `since`: RFC 3339 time or unix seconds. Optional.
 - `limit`: default 50, max 500.
 
@@ -317,8 +352,8 @@ so the handlers are tested with a fake client and never need a live connection.
 
 | Path                | Contents                                              |
 | ------------------- | ----------------------------------------------------- |
-| `cmd/zap-bridge`    | CLI: `login`, `groups`, `run`.                        |
-| `internal/bridge`   | Filters, triggers, webhook, HTTP API.                 |
+| `cmd/zap-bridge`    | CLI: `login`, `join`, `groups`, `run`.                |
+| `internal/bridge`   | Group policy, filters, triggers, webhook, HTTP API.   |
 | `internal/config`   | `config.toml` loading and validation.                 |
 | `internal/store`    | `messages.db` (pure-Go SQLite).                       |
 | `internal/wa`       | whatsmeow session and the `WAClient` adapter.         |

@@ -1,10 +1,29 @@
 # zap-bridge configuration. Copy to ~/.config/zap-bridge/config.toml (chmod 600).
 # Never commit the real file: webhook_url is a secret.
 
-# Groups the bridge stores and answers in. Get the JIDs from `zap-bridge groups`.
+# Which groups the bridge serves (stores, triggers, /send, GET /messages):
+#   "allowlist"   (default) exactly the groups in allowed_groups.
+#   "owner_admin" every group the bot is in where an owner is an admin or super admin,
+#                 plus allowed_groups. Trade-off: the bridge then stores every message of
+#                 every group the owner administers and the bot joins, without listing them.
+group_policy = "allowlist"
+
+# The owner, for group_policy = "owner_admin": the phone JID and the LID of one person.
+# The LID is optional but recommended, since LID-addressed groups only show the LID.
+# owner = [
+#   "5511999999999@s.whatsapp.net",
+#   "123456789012345@lid",
+# ]
+
+# Groups always served. Required for "allowlist", optional extras for "owner_admin".
+# Get the JIDs from `zap-bridge groups`.
 allowed_groups = [
   "120363000000000000@g.us",
 ]
+
+# owner_admin only: the reply, quoting the message, when anyone calls the bot in a group
+# that is not served. Sent at most once per group per hour; nothing is stored there.
+# refusal_text = "Só funciono em grupos em que o Victor é admin."
 
 # People allowed to call the bot. Phone JIDs and LIDs are both accepted; list both
 # forms of the same person if you know them. Everyone else is stored but ignored.

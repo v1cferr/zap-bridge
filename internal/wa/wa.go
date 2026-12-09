@@ -3,6 +3,7 @@ package wa
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/v1cferr/zap-bridge/internal/bridge"
 	"github.com/v1cferr/zap-bridge/internal/store"
 )
 
@@ -121,4 +123,42 @@ func (c *Client) ForgetGroupName(chat types.JID) {
 	c.mu.Lock()
 	delete(c.names, chat)
 	c.mu.Unlock()
+}
+
+// GroupParticipants fetches the group's member list, mapping "not a member" and "no
+// such group" to bridge.ErrNotInGroup. It refreshes the cached subject on the way.
+func (c *Client) GroupParticipants(ctx context.Context, chat types.JID) ([]types.GroupParticipant, error) {
+	info, err := c.GetGroupInfo(ctx, chat)
+	if errors.Is(err, whatsmeow.ErrNotInGroup) || errors.Is(err, whatsmeow.ErrGroupNotFound) {
+		return nil, fmt.Errorf("%w: %w", bridge.ErrNotInGroup, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	c.names[chat] = info.Name
+	c.mu.Unlock()
+	return info.Participants, nil
+}
+
+// AltJID returns the LID of a phone JID or the phone JID of a LID, as recorded in the
+// local LID store, or an empty JID when it is unknown.
+func (c *Client) AltJID(ctx context.Context, jid types.JID) types.JID {
+	return AltJID(ctx, c.Client, jid)
+}
+
+// AltJID is Client.AltJID for a bare *whatsmeow.Client.
+func AltJID(ctx context.Context, cli *whatsmeow.Client, jid types.JID) types.JID {
+	var alt types.JID
+	var err error
+	switch jid.Server {
+	case types.DefaultUserServer:
+		alt, err = cli.Store.LIDs.GetLIDForPN(ctx, jid)
+	case types.HiddenUserServer:
+		alt, err = cli.Store.LIDs.GetPNForLID(ctx, jid)
+	}
+	if err != nil {
+		return types.JID{}
+	}
+	return alt
 }

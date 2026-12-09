@@ -54,11 +54,11 @@ func (b *Bridge) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "chat must be a group JID")
 		return
 	}
-	// The allowlist check comes first: nothing else about the request matters if the
+	// The group check comes first: nothing else about the request matters if the
 	// chat is not one the bridge is allowed to speak in.
-	if !b.Groups.Has(chat) {
-		b.Log.Warn("send refused: chat not allowed", "chat", chat.String())
-		writeError(w, http.StatusForbidden, "chat is not in allowed_groups")
+	if status := b.Policy.Status(r.Context(), chat); !status.Active() {
+		b.Log.Warn("send refused: chat not active", "chat", chat.String(), "status", status.String())
+		writeError(w, http.StatusForbidden, "chat is not an active group ("+status.String()+")")
 		return
 	}
 	if strings.TrimSpace(req.Text) == "" {
@@ -115,8 +115,8 @@ func (b *Bridge) handleMessages(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "chat must be a JID")
 			return
 		}
-		if !b.Groups.Has(chat) {
-			writeError(w, http.StatusForbidden, "chat is not in allowed_groups")
+		if status := b.Policy.Status(r.Context(), chat); !status.Active() {
+			writeError(w, http.StatusForbidden, "chat is not an active group ("+status.String()+")")
 			return
 		}
 		query.Chat = chat.String()
@@ -142,10 +142,10 @@ func (b *Bridge) handleMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// A group dropped from the allowlist keeps its old rows; do not serve them.
+	// A group that is no longer active keeps its old rows; do not serve them.
 	allowed := msgs[:0]
 	for _, m := range msgs {
-		if jid, err := types.ParseJID(m.Chat); err == nil && b.Groups.Has(jid) {
+		if jid, err := types.ParseJID(m.Chat); err == nil && b.Policy.Status(r.Context(), jid).Active() {
 			allowed = append(allowed, m)
 		}
 	}

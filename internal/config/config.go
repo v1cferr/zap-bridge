@@ -20,12 +20,31 @@ const WebhookURLEnv = "ZAP_BRIDGE_WEBHOOK_URL"
 const (
 	DefaultPrefix = "/zap"
 	DefaultListen = "127.0.0.1:8787"
+	// DefaultRefusalText is the reply to a call in a group the bridge does not serve.
+	DefaultRefusalText = "Só funciono em grupos em que o Victor é admin."
+)
+
+// Group policies: how the bridge decides which groups it serves.
+const (
+	// PolicyAllowlist serves exactly the groups in allowed_groups.
+	PolicyAllowlist = "allowlist"
+	// PolicyOwnerAdmin serves every group the bot is in where an owner is an admin,
+	// plus the groups in allowed_groups.
+	PolicyOwnerAdmin = "owner_admin"
 )
 
 // Config is the parsed config.toml.
 type Config struct {
+	// GroupPolicy is PolicyAllowlist (the default) or PolicyOwnerAdmin.
+	GroupPolicy string `toml:"group_policy"`
+	// Owner lists the owner's JIDs, both the phone JID and the LID of one person.
+	// Used by PolicyOwnerAdmin.
+	Owner []string `toml:"owner"`
 	// AllowedGroups lists the group JIDs (…@g.us) the bridge stores and answers in.
+	// Under PolicyOwnerAdmin they are served on top of the owner-admin groups.
 	AllowedGroups []string `toml:"allowed_groups"`
+	// RefusalText is the reply to a call in a group that is not served (PolicyOwnerAdmin).
+	RefusalText string `toml:"refusal_text"`
 	// AllowedSenders lists the user JIDs allowed to trigger the bot.
 	// Both phone JIDs (…@s.whatsapp.net) and LIDs (…@lid) are accepted.
 	AllowedSenders []string `toml:"allowed_senders"`
@@ -81,7 +100,18 @@ func Load(path string) (*Config, error) {
 	if cfg.StateDir == "" {
 		cfg.StateDir = DefaultStateDir()
 	}
+	if cfg.RefusalText == "" {
+		cfg.RefusalText = DefaultRefusalText
+	}
 	cfg.Prefix = strings.TrimSpace(cfg.Prefix)
+	cfg.GroupPolicy = strings.TrimSpace(cfg.GroupPolicy)
+	switch cfg.GroupPolicy {
+	case "":
+		cfg.GroupPolicy = PolicyAllowlist
+	case PolicyAllowlist, PolicyOwnerAdmin:
+	default:
+		return nil, fmt.Errorf("config: group_policy %q must be %q or %q", cfg.GroupPolicy, PolicyAllowlist, PolicyOwnerAdmin)
+	}
 	if err := checkLoopback(cfg.Listen); err != nil {
 		return nil, err
 	}
@@ -90,8 +120,15 @@ func Load(path string) (*Config, error) {
 
 // ValidateForRun checks the fields that only `run` needs.
 func (c *Config) ValidateForRun() error {
-	if len(c.AllowedGroups) == 0 {
-		return errors.New("config: allowed_groups is empty; run `zap-bridge groups` to find the JIDs")
+	switch c.GroupPolicy {
+	case PolicyOwnerAdmin:
+		if len(c.Owner) == 0 {
+			return errors.New("config: group_policy is owner_admin but owner is empty")
+		}
+	default:
+		if len(c.AllowedGroups) == 0 {
+			return errors.New("config: allowed_groups is empty; run `zap-bridge groups` to find the JIDs")
+		}
 	}
 	if c.WebhookURL == "" {
 		return fmt.Errorf("config: webhook_url is empty; set it in the file or in $%s", WebhookURLEnv)
