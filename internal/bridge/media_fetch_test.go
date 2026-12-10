@@ -68,11 +68,16 @@ func TestFetchExpiredSavesThumbnail(t *testing.T) {
 	}
 	checkMode(t, path, 0o600)
 
-	// An expired item is final: re-posting does not try again.
+	// Re-posting an expired item tries again; a still-expired item stays expired.
 	doJSON(t, b.Handler(), "POST", "/media/fetch", fetchBody(t, allowedGroup.String(), "OLD2", imageMessage("", 8)))
-	if dl.calls != 1 {
-		t.Fatalf("expired items are not downloaded again, got %d downloads", dl.calls)
+	if dl.calls != 2 {
+		t.Fatalf("re-posting an expired item must try again, got %d downloads", dl.calls)
 	}
+	dl.err = nil
+	if _, out := doJSON(t, b.Handler(), "POST", "/media/fetch", fetchBody(t, allowedGroup.String(), "OLD2", imageMessage("", 8))); out["status"] != store.MediaDownloaded {
+		t.Fatalf("an expired item that comes back is downloaded, got %v", out)
+	}
+	dl.err = fmt.Errorf("%w: 410", ErrMediaExpired)
 
 	// Without a thumbnail, the item is expired with no file.
 	audio := &waE2E.Message{AudioMessage: &waE2E.AudioMessage{Mimetype: proto.String("audio/ogg"), DirectPath: proto.String("/v/a")}}
@@ -135,5 +140,50 @@ func TestFetchBadRequests(t *testing.T) {
 		base64.StdEncoding.EncodeToString(raw) + `"}`
 	if rec, out := doJSON(t, b.Handler(), "POST", "/media/fetch", body); rec.Code != http.StatusOK || out["timestamp"] != "2024-01-02T03:04:05Z" {
 		t.Fatalf("RFC 3339 timestamp: %d %v", rec.Code, out)
+	}
+}
+
+func TestMediaRetryEndpoint(t *testing.T) {
+	b, _, _ := newTestBridge(t)
+	dl := withMedia(t, b)
+	g := allowedGroup.String()
+	h := b.Handler()
+
+	// A stale path (403 at the CDN, media retry failed) expires the item with its thumbnail.
+	dl.err = fmt.Errorf("%w: download failed with status code 403", ErrMediaExpired)
+	if _, out := doJSON(t, h, "POST", "/media/fetch", fetchBody(t, g, "OLD1", imageMessage("", 8))); out["status"] != store.MediaExpired ||
+		filepath.Base(out["path"].(string)) != "OLD1.thumb.jpg" {
+		t.Fatalf("403: want expired with thumbnail, got %v", out)
+	}
+	// A plain failure keeps its message too.
+	dl.err = errors.New("network down")
+	doJSON(t, h, "POST", "/media/fetch", fetchBody(t, g, "OLD2", imageMessage("", 8)))
+
+	dl.err = nil
+	for _, id := range []string{"OLD1", "OLD2"} {
+		rec, out := doJSON(t, h, "POST", "/media/retry", `{"chat":"`+g+`","id":"`+id+`"}`)
+		if rec.Code != http.StatusOK || out["status"] != store.MediaDownloaded || filepath.Base(out["path"].(string)) != id+".jpg" {
+			t.Fatalf("retry %s: %d %v", id, rec.Code, out)
+		}
+	}
+	calls := dl.calls
+	if rec, out := doJSON(t, h, "POST", "/media/retry", `{"chat":"`+g+`","id":"OLD1"}`); rec.Code != http.StatusOK || out["status"] != store.MediaDownloaded || dl.calls != calls {
+		t.Fatalf("retrying a downloaded item is a no-op: %d %v, %d downloads", rec.Code, out, dl.calls-calls)
+	}
+
+	// An item recorded without its message cannot be retried.
+	if _, err := b.Store.AddMedia(t.Context(), store.Media{Chat: g, ID: "NORAW", Kind: KindImage, Status: store.MediaFailed}); err != nil {
+		t.Fatal(err)
+	}
+	for body, code := range map[string]int{
+		`{"chat":"` + g + `","id":"NORAW"}`:                  http.StatusConflict,
+		`{"chat":"` + g + `","id":"NOPE"}`:                   http.StatusNotFound,
+		`{"chat":"` + otherGroup.String() + `","id":"OLD1"}`: http.StatusForbidden,
+		`{"chat":"` + g + `"}`:                               http.StatusNotFound,
+		`nope`:                                               http.StatusBadRequest,
+	} {
+		if rec, _ := doJSON(t, h, "POST", "/media/retry", body); rec.Code != code {
+			t.Errorf("%s: want %d, got %d", body, code, rec.Code)
+		}
 	}
 }

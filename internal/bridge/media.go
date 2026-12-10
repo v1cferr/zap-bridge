@@ -25,6 +25,10 @@ import (
 // it again did not work.
 var ErrMediaExpired = errors.New("media expired")
 
+// ErrNoStoredMessage means an item cannot be downloaded again because its message was
+// not kept; POST /media/fetch with the message fixes that.
+var ErrNoStoredMessage = errors.New("the item's message is not stored; post it to /media/fetch")
+
 // DefaultDownloadInterval is the minimum time between two media downloads, so the
 // account stays low-volume even when the Orca bot fetches a whole history.
 const DefaultDownloadInterval = 2 * time.Second
@@ -127,8 +131,8 @@ func (m *Media) Record(ctx context.Context, ref MediaRef, ts time.Time, msg *waE
 	return item, err == nil, err
 }
 
-// Download fetches a recorded item unless it is already downloaded or expired, and
-// returns the item as stored afterwards. msg replaces the stored message when given
+// Download fetches a recorded item unless it is already downloaded, and returns the
+// item as stored afterwards. Failed and expired items are tried again. msg replaces the stored message when given
 // (a fresh copy from the caller may carry a newer download path).
 func (m *Media) Download(ctx context.Context, ref MediaRef, msg *waE2E.Message) (store.Media, error) {
 	chat, id := normalize(ref.Chat).String(), ref.ID
@@ -142,10 +146,13 @@ func (m *Media) Download(ctx context.Context, ref MediaRef, msg *waE2E.Message) 
 	if err != nil {
 		return store.Media{}, err
 	}
-	if item.Status == store.MediaDownloaded || item.Status == store.MediaExpired {
+	if item.Status == store.MediaDownloaded {
 		return item, nil
 	}
 	if msg == nil {
+		if len(item.Raw) == 0 {
+			return item, ErrNoStoredMessage
+		}
 		msg = &waE2E.Message{}
 		if err := proto.Unmarshal(item.Raw, msg); err != nil {
 			return m.finish(ctx, item, store.MediaFailed, "stored message unreadable: "+err.Error(), "", nil)
@@ -164,13 +171,14 @@ func (m *Media) Download(ctx context.Context, ref MediaRef, msg *waE2E.Message) 
 	case errors.Is(err, ErrMediaExpired):
 		path := ""
 		if p, _ := mediaPart(msg); len(p.thumbnail) > 0 {
-			path, err = m.write(chat, id, "thumb.jpg", p.thumbnail)
-			if err != nil {
-				m.Log.Warn("save thumbnail", "chat", chat, "id", id, "err", err)
+			var werr error
+			if path, werr = m.write(chat, id, "thumb.jpg", p.thumbnail); werr != nil {
+				m.Log.Warn("save thumbnail", "chat", chat, "id", id, "err", werr)
 			}
 		}
 		m.Log.Info("media expired", "chat", chat, "id", id, "thumbnail", path != "")
-		return m.finish(ctx, item, store.MediaExpired, "expired on WhatsApp's servers", path, nil)
+		// Keep the message: POST /media/retry can try again later.
+		return m.finish(ctx, item, store.MediaExpired, "expired on WhatsApp's servers: "+err.Error(), path, item.Raw)
 	case err != nil:
 		if ctx.Err() != nil {
 			return item, ctx.Err()

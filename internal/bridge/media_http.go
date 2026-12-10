@@ -96,8 +96,9 @@ func (b *Bridge) handleMediaFetch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "stickers are not downloaded (download_stickers = false)")
 		return
 	}
-	// Idempotent: a downloaded or expired item is returned as is, without a download.
-	if item.Status == store.MediaDownloaded || item.Status == store.MediaExpired {
+	// Idempotent: a downloaded item is returned as is. Failed and expired ones are
+	// tried again with the posted message.
+	if item.Status == store.MediaDownloaded {
 		writeJSON(w, http.StatusOK, item)
 		return
 	}
@@ -288,6 +289,51 @@ func (b *Bridge) handleMediaDescription(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	item, err := b.Store.GetMedia(r.Context(), item.Chat, item.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+// RetryRequest is the body of POST /media/retry.
+type RetryRequest struct {
+	Chat string `json:"chat"`
+	ID   string `json:"id"`
+}
+
+// handleMediaRetry downloads a failed or expired item again from its stored message.
+func (b *Bridge) handleMediaRetry(w http.ResponseWriter, r *http.Request) {
+	var req RetryRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	item, ok := b.mediaItem(w, r, req.Chat, req.ID)
+	if !ok {
+		return
+	}
+	if item.Status == store.MediaDownloaded {
+		writeJSON(w, http.StatusOK, item)
+		return
+	}
+	if len(item.Raw) == 0 {
+		writeError(w, http.StatusConflict, ErrNoStoredMessage.Error())
+		return
+	}
+	if !b.WA.IsConnected() {
+		writeError(w, http.StatusServiceUnavailable, "whatsapp is not connected; try again later")
+		return
+	}
+	ref, err := refOf(item)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ref.FromMe = Mentions([]string{item.Sender}, b.WA.OwnJIDs()...)
+	item, err = b.Media.Download(r.Context(), ref, nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
