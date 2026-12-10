@@ -305,7 +305,11 @@ Directories are `0700` and files `0600`. Nothing leaves the machine: see the
 - When WhatsApp's CDN refuses a file (403 for a stale path, 404/410 for a removed one), the
   bridge asks the phone to upload it again (a media retry) and waits up to 30 s for the new
   path. If that fails too the item becomes `expired`, and the message's embedded JPEG
-  thumbnail, when it has one, is saved in its place. `POST /media/retry` tries again later.
+  thumbnail (`jpegThumbnail` of image, video and document messages), when it has one, is
+  saved in its place and flagged `"thumbnail_only": true`. `POST /media/retry` tries again
+  later. At startup, expired items without a file get the thumbnail of their stored message.
+  The thumbnail only exists if the posted `message_b64` includes it (for an image, field 16 of
+  `imageMessage`).
 - **Files you already have**: `POST /media/import` copies a file from `import_root` (for
   example another WhatsApp client's cache) into the store as `downloaded`.
 
@@ -461,6 +465,11 @@ request blocks until the download ends and returns the media item (below) with `
 Re-posting an item that is `downloaded` returns it without downloading again; a `failed` or
 `expired` one is tried again with the posted message.
 
+With `"skip_download": true` the bridge never contacts WhatsApp: it records a new item as
+`pending`, or replaces the stored message of an item that is not downloaded and, if the item
+is `expired`, saves the new message's thumbnail. Use it to attach thumbnails to items that
+already expired without waiting for a media retry each.
+
 | Status | When                                                                         |
 | ------ | ---------------------------------------------------------------------------- |
 | 400    | Bad JSON or base64, not a `waE2E.Message`, no media, or a sticker while off. |
@@ -546,7 +555,9 @@ Each item:
 ```
 
 Empty optional fields (`file_name`, `caption`, `error`, `processing_error`, `transcript`,
-`frames`, `description`, `described_at`) are left out.
+`frames`, `description`, `described_at`) are left out. An `expired` item whose `path` is the
+message's thumbnail has `"thumbnail_only": true`; the GET `/messages` summary carries the same
+flag.
 
 ### `GET /media/file?chat=&id=&frame=`
 
