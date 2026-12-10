@@ -63,3 +63,7 @@ listen = "127.0.0.1:8787"
 
 # Evenly spaced frames extracted from each video (1-32). Default 4.
 # video_frames = 4
+
+# Directory POST /media/import may copy existing media files from (for example a phone
+# backup or another client's cache). Paths outside it are refused. Empty (default): disabled.
+# import_root = "/home/you/zapfast-cache"

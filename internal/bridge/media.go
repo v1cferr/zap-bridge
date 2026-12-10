@@ -61,6 +61,8 @@ type Media struct {
 	// Interval is the minimum time between two downloads.
 	Interval time.Duration
 	Log      *slog.Logger
+	// ImportRoot is the only directory Import copies from. Empty disables imports.
+	ImportRoot string
 	// OnQueued is called when an item is queued for processing (wakes the worker).
 	OnQueued func()
 

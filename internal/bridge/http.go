@@ -41,6 +41,7 @@ func (b *Bridge) Handler() http.Handler {
 	if b.Media != nil {
 		mux.HandleFunc("POST /media/fetch", b.handleMediaFetch)
 		mux.HandleFunc("POST /media/retry", b.handleMediaRetry)
+		mux.HandleFunc("POST /media/import", b.handleMediaImport)
 		mux.HandleFunc("GET /media", b.handleMediaList)
 		mux.HandleFunc("GET /media/file", b.handleMediaFile)
 		mux.HandleFunc("POST /media/description", b.handleMediaDescription)

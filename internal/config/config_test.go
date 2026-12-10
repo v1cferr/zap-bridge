@@ -120,13 +120,14 @@ download_stickers = true
 whisper_model = "/models/ggml-small.bin"
 transcribe_language = "auto"
 video_frames = 6
+import_root = "/home/me/zapfast"
 `)
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.MediaMaxBytes() != 16<<20 || !cfg.DownloadStickers || cfg.WhisperModel != "/models/ggml-small.bin" ||
-		cfg.TranscribeLanguage != "auto" || cfg.VideoFrames != 6 {
+		cfg.TranscribeLanguage != "auto" || cfg.VideoFrames != 6 || cfg.ImportRoot != "/home/me/zapfast" {
 		t.Fatalf("unexpected media config: %+v", cfg)
 	}
 	t.Setenv(WhisperModelEnv, "/env/model.bin")

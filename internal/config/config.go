@@ -77,6 +77,9 @@ type Config struct {
 	TranscribeLanguage string `toml:"transcribe_language"`
 	// VideoFrames is how many evenly spaced frames are extracted from each video.
 	VideoFrames int `toml:"video_frames"`
+	// ImportRoot is the only directory POST /media/import may copy files from. Empty
+	// (the default) disables imports.
+	ImportRoot string `toml:"import_root"`
 }
 
 // DefaultPath returns $XDG_CONFIG_HOME/zap-bridge/config.toml, falling back to

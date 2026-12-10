@@ -335,7 +335,7 @@ func runBridge(ctx context.Context, opts options) error {
 		Media: &bridge.Media{
 			Store: st, DL: cli, Dir: filepath.Join(cfg.StateDir, "media"),
 			MaxBytes: cfg.MediaMaxBytes(), Stickers: cfg.DownloadStickers,
-			Interval: bridge.DefaultDownloadInterval, Log: logger,
+			Interval: bridge.DefaultDownloadInterval, ImportRoot: cfg.ImportRoot, Log: logger,
 		},
 		Processor: &bridge.Processor{
 			Store: st, Exec: bridge.OSExec{}, WhisperModel: cfg.WhisperModel,

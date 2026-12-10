@@ -340,3 +340,77 @@ func (b *Bridge) handleMediaRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, item)
 }
+
+// ImportRequest is the body of POST /media/import.
+type ImportRequest struct {
+	Chat      string          `json:"chat"`
+	ID        string          `json:"id"`
+	Sender    string          `json:"sender"`
+	Timestamp json.RawMessage `json:"timestamp"`
+	Kind      string          `json:"kind"`
+	Mime      string          `json:"mime"`
+	FileName  string          `json:"file_name"`
+	Caption   string          `json:"caption"`
+	// Path is the absolute path of the local file; it must be under import_root.
+	Path string `json:"path"`
+}
+
+func (b *Bridge) handleMediaImport(w http.ResponseWriter, r *http.Request) {
+	var req ImportRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	if b.Media.ImportRoot == "" {
+		writeError(w, http.StatusForbidden, ErrImportDisabled.Error())
+		return
+	}
+	chat, ok := b.activeChat(w, r, req.Chat)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(req.ID)
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "id is empty")
+		return
+	}
+	if !isMediaKind(req.Kind) {
+		writeError(w, http.StatusBadRequest, "kind must be image, video, audio, document or sticker")
+		return
+	}
+	sender := ""
+	if s := strings.TrimSpace(req.Sender); s != "" {
+		jid, err := types.ParseJID(s)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "sender must be a JID")
+			return
+		}
+		sender = jid.ToNonAD().String()
+	}
+	ts, err := parseTimestamp(req.Timestamp)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "timestamp must be RFC 3339 or unix seconds")
+		return
+	}
+	item := store.Media{
+		Chat: chat.String(), ID: id, Sender: sender, Timestamp: ts.UTC(), Kind: req.Kind,
+		Mime: strings.TrimSpace(req.Mime), FileName: req.FileName, Caption: req.Caption,
+	}
+	item, err = b.Media.Import(r.Context(), item, req.Path)
+	switch {
+	case errors.Is(err, ErrImportOutside):
+		writeError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, ErrImportBadRequest), errors.Is(err, ErrImportNotFile):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, ErrImportTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+	case errors.Is(err, os.ErrNotExist):
+		writeError(w, http.StatusNotFound, "file not found")
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, err.Error())
+	default:
+		writeJSON(w, http.StatusOK, item)
+	}
+}
