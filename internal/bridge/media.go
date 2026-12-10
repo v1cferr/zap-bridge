@@ -151,6 +151,7 @@ func (m *Media) Download(ctx context.Context, ref MediaRef, msg *waE2E.Message) 
 	if item.Status == store.MediaDownloaded {
 		return item, nil
 	}
+	storedRaw := item.Raw
 	if msg == nil {
 		if len(item.Raw) == 0 {
 			return item, ErrNoStoredMessage
@@ -164,20 +165,14 @@ func (m *Media) Download(ctx context.Context, ref MediaRef, msg *waE2E.Message) 
 	}
 	if m.MaxBytes > 0 && item.Size > m.MaxBytes {
 		return m.finish(ctx, item, store.MediaFailed,
-			fmt.Sprintf("too large: %d MB, media_max_mb is %d", item.Size>>20, m.MaxBytes>>20), "", nil)
+			fmt.Sprintf("too large: %d MB, media_max_mb is %d", item.Size>>20, m.MaxBytes>>20), "", item.Raw)
 	}
 
 	data, err := m.DL.DownloadMedia(ctx, ref, msg)
 	m.last = time.Now()
 	switch {
 	case errors.Is(err, ErrMediaExpired):
-		path := ""
-		if p, _ := mediaPart(msg); len(p.thumbnail) > 0 {
-			var werr error
-			if path, werr = m.write(chat, id, "thumb.jpg", p.thumbnail); werr != nil {
-				m.Log.Warn("save thumbnail", "chat", chat, "id", id, "err", werr)
-			}
-		}
+		path := m.saveThumbnail(chat, id, msg, storedRaw, item)
 		m.Log.Info("media expired", "chat", chat, "id", id, "thumbnail", path != "")
 		// Keep the message: POST /media/retry can try again later.
 		return m.finish(ctx, item, store.MediaExpired, "expired on WhatsApp's servers: "+err.Error(), path, item.Raw)
@@ -189,7 +184,7 @@ func (m *Media) Download(ctx context.Context, ref MediaRef, msg *waE2E.Message) 
 		return m.finish(ctx, item, store.MediaFailed, err.Error(), "", item.Raw)
 	case m.MaxBytes > 0 && int64(len(data)) > m.MaxBytes:
 		return m.finish(ctx, item, store.MediaFailed,
-			fmt.Sprintf("too large: %d MB, media_max_mb is %d", len(data)>>20, m.MaxBytes>>20), "", nil)
+			fmt.Sprintf("too large: %d MB, media_max_mb is %d", len(data)>>20, m.MaxBytes>>20), "", item.Raw)
 	}
 	path, err := m.write(chat, id, extension(item.Mime, item.FileName), data)
 	if err != nil {
@@ -336,4 +331,98 @@ func extension(mimeType, fileName string) string {
 		}
 	}
 	return "bin"
+}
+
+// thumbnailOf returns the JPEG thumbnail embedded in a message (images, videos and
+// documents may carry one), or nil.
+func thumbnailOf(msg *waE2E.Message) []byte {
+	if msg == nil {
+		return nil
+	}
+	p, _ := mediaPart(msg)
+	return p.thumbnail
+}
+
+// saveThumbnail writes the thumbnail of msg, or failing that of the previously stored
+// message, as Dir/<chat>/<id>.thumb.jpg and returns its path. Without either it keeps
+// a thumbnail file saved earlier. It returns "" when there is none.
+func (m *Media) saveThumbnail(chat, id string, msg *waE2E.Message, storedRaw []byte, item store.Media) string {
+	thumb := thumbnailOf(msg)
+	if len(thumb) == 0 && len(storedRaw) > 0 {
+		old := &waE2E.Message{}
+		if proto.Unmarshal(storedRaw, old) == nil {
+			thumb = thumbnailOf(old)
+		}
+	}
+	if len(thumb) == 0 {
+		if item.Status == store.MediaExpired && item.Path != "" {
+			if _, err := os.Stat(item.Path); err == nil {
+				return item.Path
+			}
+		}
+		return ""
+	}
+	path, err := m.write(chat, id, "thumb.jpg", thumb)
+	if err != nil {
+		m.Log.Warn("save thumbnail", "chat", chat, "id", id, "err", err)
+		return ""
+	}
+	return path
+}
+
+// RepairThumbnails gives expired items without a file the thumbnail of their stored
+// message, when it has one. It runs at startup and needs no connection.
+func (m *Media) RepairThumbnails(ctx context.Context) {
+	items, err := m.Store.ExpiredWithoutFile(ctx)
+	if err != nil {
+		m.Log.Error("list expired media", "err", err)
+		return
+	}
+	fixed := 0
+	for _, it := range items {
+		msg := &waE2E.Message{}
+		if proto.Unmarshal(it.Raw, msg) != nil || len(thumbnailOf(msg)) == 0 {
+			continue
+		}
+		m.gate.Lock()
+		path := m.saveThumbnail(it.Chat, it.ID, msg, nil, it)
+		if path != "" {
+			if err := m.Store.SetMediaPath(ctx, it.Chat, it.ID, path); err != nil {
+				m.Log.Warn("set thumbnail path", "chat", it.Chat, "id", it.ID, "err", err)
+			} else {
+				fixed++
+			}
+		}
+		m.gate.Unlock()
+	}
+	if len(items) > 0 {
+		m.Log.Info("thumbnail repair", "expired_without_file", len(items), "fixed", fixed)
+	}
+}
+
+// Refresh replaces the stored message of an item that is not downloaded and, when
+// the item is expired, saves the new message's thumbnail, all without contacting
+// WhatsApp. POST /media/fetch uses it with skip_download.
+func (m *Media) Refresh(ctx context.Context, item store.Media, msg *waE2E.Message) (store.Media, error) {
+	m.gate.Lock()
+	defer m.gate.Unlock()
+	cur, err := m.Store.GetMedia(ctx, item.Chat, item.ID)
+	if err != nil || cur.Status == store.MediaDownloaded {
+		return cur, err
+	}
+	raw, err := proto.Marshal(msg)
+	if err != nil {
+		return cur, err
+	}
+	if err := m.Store.SetMediaRaw(ctx, cur.Chat, cur.ID, raw); err != nil {
+		return cur, err
+	}
+	if cur.Status == store.MediaExpired {
+		if path := m.saveThumbnail(cur.Chat, cur.ID, msg, cur.Raw, cur); path != "" && path != cur.Path {
+			if err := m.Store.SetMediaPath(ctx, cur.Chat, cur.ID, path); err != nil {
+				return cur, err
+			}
+		}
+	}
+	return m.Store.GetMedia(ctx, cur.Chat, cur.ID)
 }

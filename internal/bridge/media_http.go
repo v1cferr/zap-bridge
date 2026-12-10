@@ -27,6 +27,10 @@ type FetchRequest struct {
 	Timestamp json.RawMessage `json:"timestamp"`
 	// MessageB64 is a serialized waE2E.Message protobuf, base64 (standard or URL alphabet).
 	MessageB64 string `json:"message_b64"`
+	// SkipDownload only records the item, or replaces the stored message of an item
+	// that is not downloaded, and saves an expired item's thumbnail; it never contacts
+	// WhatsApp.
+	SkipDownload bool `json:"skip_download,omitempty"`
 }
 
 // activeChat parses chat and checks it is an active group. On failure it has already
@@ -99,6 +103,14 @@ func (b *Bridge) handleMediaFetch(w http.ResponseWriter, r *http.Request) {
 	// Idempotent: a downloaded item is returned as is. Failed and expired ones are
 	// tried again with the posted message.
 	if item.Status == store.MediaDownloaded {
+		writeJSON(w, http.StatusOK, item)
+		return
+	}
+	if req.SkipDownload {
+		if item, err = b.Media.Refresh(ctx, item, msg); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 		writeJSON(w, http.StatusOK, item)
 		return
 	}

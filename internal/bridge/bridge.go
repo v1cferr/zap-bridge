@@ -74,6 +74,13 @@ type Bridge struct {
 // any. Call it before handling events.
 func (b *Bridge) Start(ctx context.Context) {
 	b.ctx = ctx
+	if b.Media != nil {
+		b.wg.Add(1)
+		go func() {
+			defer b.wg.Done()
+			b.Media.RepairThumbnails(ctx)
+		}()
+	}
 	if b.Processor != nil {
 		b.Processor.Init()
 		if b.Media != nil {

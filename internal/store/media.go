@@ -44,6 +44,9 @@ type Media struct {
 	Path   string `json:"path,omitempty"`
 	Status string `json:"status"`
 	Error  string `json:"error,omitempty"`
+	// ThumbnailOnly is set when the item expired and Path is the message's small
+	// embedded thumbnail, not the media itself.
+	ThumbnailOnly bool `json:"thumbnail_only,omitempty"`
 
 	Processing  string    `json:"processing"`
 	ProcError   string    `json:"processing_error,omitempty"`
@@ -59,17 +62,18 @@ type Media struct {
 
 // MediaSummary is the short form of a media item shown on GET /messages.
 type MediaSummary struct {
-	Kind        string `json:"kind"`
-	Mime        string `json:"mime"`
-	FileName    string `json:"file_name,omitempty"`
-	Path        string `json:"path,omitempty"`
-	Status      string `json:"status"`
-	Description string `json:"description,omitempty"`
+	Kind          string `json:"kind"`
+	Mime          string `json:"mime"`
+	FileName      string `json:"file_name,omitempty"`
+	Path          string `json:"path,omitempty"`
+	Status        string `json:"status"`
+	ThumbnailOnly bool   `json:"thumbnail_only,omitempty"`
+	Description   string `json:"description,omitempty"`
 }
 
 // Summary returns the short form of m.
 func (m Media) Summary() *MediaSummary {
-	return &MediaSummary{Kind: m.Kind, Mime: m.Mime, FileName: m.FileName, Path: m.Path, Status: m.Status, Description: m.Description}
+	return &MediaSummary{Kind: m.Kind, Mime: m.Mime, FileName: m.FileName, Path: m.Path, Status: m.Status, ThumbnailOnly: m.ThumbnailOnly, Description: m.Description}
 }
 
 // ErrMediaNotFound is returned when a media item is not stored.
@@ -149,6 +153,18 @@ func (s *Store) SetMediaDownload(ctx context.Context, chat, id, status, errMsg, 
 // SetMediaRaw replaces the stored message of an item that will be downloaded again.
 func (s *Store) SetMediaRaw(ctx context.Context, chat, id string, raw []byte) error {
 	return s.exec(ctx, `UPDATE media SET raw = ? WHERE chat = ? AND id = ?`, raw, chat, id)
+}
+
+// SetMediaPath sets the local file of an item.
+func (s *Store) SetMediaPath(ctx context.Context, chat, id, path string) error {
+	return s.exec(ctx, `UPDATE media SET path = ? WHERE chat = ? AND id = ?`, path, chat, id)
+}
+
+// ExpiredWithoutFile returns the expired items that have no local file but still have
+// their message, whose thumbnail may fill in.
+func (s *Store) ExpiredWithoutFile(ctx context.Context) ([]Media, error) {
+	return s.queryMedia(ctx, `SELECT `+mediaColumns+` FROM media
+		WHERE status = ? AND path = '' AND raw IS NOT NULL ORDER BY timestamp, rowid`, MediaExpired)
 }
 
 // SetProcessing moves an item to a processing state.
@@ -275,6 +291,7 @@ func scanMedia(r scanner) (Media, error) {
 		m.DescribedAt = time.Unix(described, 0).UTC()
 	}
 	_ = json.Unmarshal([]byte(frames), &m.Frames)
+	m.ThumbnailOnly = m.Status == MediaExpired && m.Path != ""
 	return m, nil
 }
 

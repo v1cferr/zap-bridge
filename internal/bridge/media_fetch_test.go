@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -185,5 +186,92 @@ func TestMediaRetryEndpoint(t *testing.T) {
 		if rec, _ := doJSON(t, h, "POST", "/media/retry", body); rec.Code != code {
 			t.Errorf("%s: want %d, got %d", body, code, rec.Code)
 		}
+	}
+}
+
+func TestExpiredThumbnailForEveryKind(t *testing.T) {
+	b, _, _ := newTestBridge(t)
+	dl := withMedia(t, b)
+	dl.err = fmt.Errorf("%w: download failed with status code 403", ErrMediaExpired)
+	g := allowedGroup.String()
+	h := b.Handler()
+	msgs := map[string]*waE2E.Message{
+		"IMG": imageMessage("", 8),
+		"VID": {VideoMessage: &waE2E.VideoMessage{Mimetype: proto.String("video/mp4"), DirectPath: proto.String("/v"), JPEGThumbnail: []byte("VTHUMB")}},
+		"DOC": {DocumentMessage: &waE2E.DocumentMessage{Mimetype: proto.String("application/pdf"), FileName: proto.String("a.pdf"),
+			DirectPath: proto.String("/d"), JPEGThumbnail: []byte("DTHUMB")}},
+	}
+	for id, msg := range msgs {
+		rec, out := doJSON(t, h, "POST", "/media/fetch", fetchBody(t, g, id, msg))
+		if rec.Code != http.StatusOK || out["status"] != store.MediaExpired || out["thumbnail_only"] != true ||
+			filepath.Base(fmt.Sprint(out["path"])) != id+".thumb.jpg" {
+			t.Fatalf("%s: %d %v", id, rec.Code, out)
+		}
+		if rec := getRaw(t, h, "/media/file?chat="+g+"&id="+id); rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/jpeg" {
+			t.Fatalf("%s: thumbnail not served: %d", id, rec.Code)
+		}
+	}
+	_, out := doJSON(t, h, "GET", "/media?status=expired", "")
+	for _, raw := range out["media"].([]any) {
+		if it := raw.(map[string]any); it["thumbnail_only"] != true || it["path"] == nil {
+			t.Fatalf("listing lacks the thumbnail: %v", it)
+		}
+	}
+
+	// A later expiry from a message without a thumbnail keeps the stored one's.
+	bare := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Mimetype: proto.String("image/jpeg"), DirectPath: proto.String("/x"), MediaKey: []byte("k")}}
+	if _, out := doJSON(t, h, "POST", "/media/fetch", fetchBody(t, g, "IMG", bare)); out["thumbnail_only"] != true {
+		t.Fatalf("thumbnail lost on re-expiry: %v", out)
+	}
+}
+
+func TestThumbnailRepairAndSkipDownload(t *testing.T) {
+	b, _, _ := newTestBridge(t)
+	dl := withMedia(t, b)
+	ctx := t.Context()
+	g := allowedGroup.String()
+	h := b.Handler()
+
+	// Items expired by an older version: one whose stored message has a thumbnail,
+	// one without.
+	withThumb, _ := proto.Marshal(imageMessage("", 8))
+	bare, _ := proto.Marshal(&waE2E.Message{ImageMessage: &waE2E.ImageMessage{DirectPath: proto.String("/x")}})
+	for id, raw := range map[string][]byte{"T1": withThumb, "T2": bare} {
+		if _, err := b.Store.AddMedia(ctx, store.Media{Chat: g, ID: id, Kind: KindImage, Status: store.MediaExpired, Raw: raw}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.Media.RepairThumbnails(ctx)
+	if it, _ := b.Store.GetMedia(ctx, g, "T1"); !it.ThumbnailOnly || filepath.Base(it.Path) != "T1.thumb.jpg" {
+		t.Fatalf("repair: %+v", it)
+	}
+	if it, _ := b.Store.GetMedia(ctx, g, "T2"); it.Path != "" {
+		t.Fatalf("nothing to repair without a thumbnail: %+v", it)
+	}
+
+	// Re-posting T2 with a thumbnail and skip_download fills it in without a download.
+	body := strings.Replace(fetchBody(t, g, "T2", imageMessage("", 8)), `}`, `,"skip_download":true}`, 1)
+	rec, out := doJSON(t, h, "POST", "/media/fetch", body)
+	if rec.Code != http.StatusOK || out["thumbnail_only"] != true || out["status"] != store.MediaExpired {
+		t.Fatalf("skip_download: %d %v", rec.Code, out)
+	}
+	// skip_download on a new item only records it.
+	body = strings.Replace(fetchBody(t, g, "NEW", imageMessage("", 8)), `}`, `,"skip_download":true}`, 1)
+	if _, out := doJSON(t, h, "POST", "/media/fetch", body); out["status"] != store.MediaPending {
+		t.Fatalf("skip_download on a new item: %v", out)
+	}
+	if dl.calls != 0 {
+		t.Fatalf("skip_download must not download, got %d", dl.calls)
+	}
+}
+
+func TestTooLargeKeepsMessageForRetry(t *testing.T) {
+	b, _, _ := newTestBridge(t)
+	withMedia(t, b)
+	g := allowedGroup.String()
+	doJSON(t, b.Handler(), "POST", "/media/fetch", fetchBody(t, g, "BIG", imageMessage("", 2<<20)))
+	b.Media.MaxBytes = 4 << 20
+	if rec, out := doJSON(t, b.Handler(), "POST", "/media/retry", `{"chat":"`+g+`","id":"BIG"}`); rec.Code != http.StatusOK || out["status"] != store.MediaDownloaded {
+		t.Fatalf("a too-large item can be retried after raising media_max_mb: %d %v", rec.Code, out)
 	}
 }
