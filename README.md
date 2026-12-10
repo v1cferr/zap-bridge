@@ -199,6 +199,7 @@ $EDITOR ~/.config/zap-bridge/config.toml
 | `whisper_model`       | empty (no transcripts)      | whisper.cpp ggml model path. `ZAP_BRIDGE_WHISPER_MODEL` wins. |
 | `transcribe_language` | `pt`                        | whisper language code (`pt`, `en`, …, or `auto`).             |
 | `video_frames`        | `4`                         | Evenly spaced frames extracted from each video (1-32).        |
+| `import_root`         | empty (imports disabled)    | Only directory `POST /media/import` may copy files from.      |
 
 The config path defaults to `$XDG_CONFIG_HOME/zap-bridge/config.toml`
 (`~/.config/zap-bridge/config.toml`); override it with `-config <path>` on any command.
@@ -301,9 +302,12 @@ Directories are `0700` and files `0600`. Nothing leaves the machine: see the
   not in the messages table, only in the media table.
 - Downloads run one at a time, at least 2 s apart, through the bridge's single connection.
   Downloads interrupted by a restart resume when it reconnects.
-- When WhatsApp's CDN no longer has a file (404/410), the bridge asks the phone to upload it
-  again (a media retry). If that fails too the item becomes `expired`, and the message's
-  embedded JPEG thumbnail, when it has one, is saved in its place.
+- When WhatsApp's CDN refuses a file (403 for a stale path, 404/410 for a removed one), the
+  bridge asks the phone to upload it again (a media retry) and waits up to 30 s for the new
+  path. If that fails too the item becomes `expired`, and the message's embedded JPEG
+  thumbnail, when it has one, is saved in its place. `POST /media/retry` tries again later.
+- **Files you already have**: `POST /media/import` copies a file from `import_root` (for
+  example another WhatsApp client's cache) into the store as `downloaded`.
 
 Download status (`status`): `pending`, `downloaded`, `expired` or `failed` (`error` says why).
 
@@ -454,14 +458,57 @@ Downloads one historical media message.
 request blocks until the download ends and returns the media item (below) with `status`
 `downloaded`, `expired` or `failed`.
 
-Re-posting an item that is `downloaded` or `expired` returns it without downloading again; a
-`failed` one is retried.
+Re-posting an item that is `downloaded` returns it without downloading again; a `failed` or
+`expired` one is tried again with the posted message.
 
 | Status | When                                                                         |
 | ------ | ---------------------------------------------------------------------------- |
 | 400    | Bad JSON or base64, not a `waE2E.Message`, no media, or a sticker while off. |
 | 403    | `chat` is not an active group. Nothing is recorded or downloaded.            |
 | 503    | WhatsApp is not connected; try again later.                                  |
+
+### `POST /media/retry`
+
+```json
+{ "chat": "120363000000000000@g.us", "id": "3EB0C767D26A1D8E6E2B" }
+```
+
+Downloads a `failed` or `expired` item again from the message stored with it (media retry
+included) and returns the item. A `downloaded` item is returned as is. 403 for a group that
+is not active, 404 for an unknown item, 409 when the item has no stored message (post it to
+`/media/fetch` instead), 503 when WhatsApp is not connected.
+
+### `POST /media/import`
+
+```json
+{
+  "chat": "120363000000000000@g.us",
+  "id": "3EB0C767D26A1D8E6E2B",
+  "sender": "5511999999999@s.whatsapp.net",
+  "timestamp": 1733700000,
+  "kind": "image",
+  "mime": "image/jpeg",
+  "file_name": "",
+  "path": "/home/me/zapfast/Media/5511999999999_s.whatsapp.net-3EB0C767D26A1D8E6E2B.jpg"
+}
+```
+
+Copies a local file into the media store as `downloaded` (then processed like a download)
+and returns the item. Meant for media WhatsApp no longer serves but that the owner still has,
+for example in ZapFast's cache, whose files are named
+`<sender_jid_with_underscores>-<msgid>.<ext>`. `kind` is `image`, `video`, `audio`, `document`
+or `sticker`; `mime`, `file_name`, `sender` and `caption` are optional. The source is left in
+place. A `downloaded` item is left alone; a `failed` or `expired` one is replaced.
+
+`path` must be absolute and lie under `import_root`, both as written and after resolving
+symlinks. Imports are disabled while `import_root` is empty (the default).
+
+| Status | When                                                                     |
+| ------ | ------------------------------------------------------------------------ |
+| 400    | Bad JSON, relative path, not a regular file, missing `id` or bad `kind`. |
+| 403    | Imports disabled, `path` outside `import_root`, or group not active.     |
+| 404    | `path` does not exist.                                                   |
+| 413    | The file is larger than `media_max_mb`.                                  |
 
 ### `GET /media?chat=&since=&status=&undescribed=&limit=`
 
