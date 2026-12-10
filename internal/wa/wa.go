@@ -13,7 +13,6 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
-	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 
@@ -56,14 +55,14 @@ type Client struct {
 
 	mu    sync.Mutex
 	names map[types.JID]string
-	// retries holds the downloads waiting for a media retry answer, by message ID.
-	retries map[types.MessageID]chan *events.MediaRetry
+	// media downloads media, with media retries for stale paths.
+	media *mediaFetcher
 }
 
 // NewClient wraps cli and registers the handler that routes media retry answers.
 func NewClient(cli *whatsmeow.Client) *Client {
-	c := &Client{Client: cli, names: map[types.JID]string{}, retries: map[types.MessageID]chan *events.MediaRetry{}}
-	cli.AddEventHandler(c.onEvent)
+	c := &Client{Client: cli, names: map[types.JID]string{}, media: newMediaFetcher(cli)}
+	cli.AddEventHandler(c.media.onEvent)
 	return c
 }
 

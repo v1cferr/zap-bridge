@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"go.mau.fi/whatsmeow"
@@ -19,46 +20,83 @@ import (
 // mediaRetryTimeout bounds the wait for the phone's answer to a media retry request.
 const mediaRetryTimeout = 30 * time.Second
 
-// DownloadMedia downloads and decrypts the media of msg. When the CDN answers 404 or
-// 410 (old media), it asks the phone to upload the file again (a media retry receipt)
-// and downloads from the new path. If that fails too, the error wraps
-// bridge.ErrMediaExpired.
+// mediaClient is the part of *whatsmeow.Client that media downloads use.
+type mediaClient interface {
+	Download(ctx context.Context, msg whatsmeow.DownloadableMessage) ([]byte, error)
+	SendMediaRetryReceipt(ctx context.Context, message *types.MessageInfo, mediaKey []byte) error
+}
+
+// mediaFetcher downloads media and runs media retries: when the CDN refuses a stale
+// path, it asks the phone to upload the file again and waits for the new path.
+type mediaFetcher struct {
+	cli     mediaClient
+	timeout time.Duration
+	decrypt func(*events.MediaRetry, []byte) (*waMmsRetry.MediaRetryNotification, error)
+
+	mu      sync.Mutex
+	waiting map[types.MessageID]chan *events.MediaRetry
+}
+
+func newMediaFetcher(cli mediaClient) *mediaFetcher {
+	return &mediaFetcher{
+		cli: cli, timeout: mediaRetryTimeout, decrypt: whatsmeow.DecryptMediaRetryNotification,
+		waiting: map[types.MessageID]chan *events.MediaRetry{},
+	}
+}
+
+// DownloadMedia downloads and decrypts the media of msg. When the CDN answers 403, 404
+// or 410 (old media: the path went stale or the file was removed), it asks the phone
+// to upload the file again (a media retry receipt) and downloads from the new path.
+// If that fails too, the error wraps bridge.ErrMediaExpired.
 func (c *Client) DownloadMedia(ctx context.Context, ref bridge.MediaRef, msg *waE2E.Message) ([]byte, error) {
+	return c.media.download(ctx, ref, msg)
+}
+
+func (f *mediaFetcher) download(ctx context.Context, ref bridge.MediaRef, msg *waE2E.Message) ([]byte, error) {
 	part := downloadable(msg)
 	if part == nil {
 		return nil, errors.New("message has no downloadable media")
 	}
-	data, err := c.Download(ctx, part)
-	if !gone(err) {
+	data, err := f.cli.Download(ctx, part)
+	if !stale(err) {
 		return data, err
 	}
-	path, rerr := c.mediaRetry(ctx, ref, part.GetMediaKey())
+	path, rerr := f.retry(ctx, ref, part.GetMediaKey())
 	if rerr != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, fmt.Errorf("%w: %w (media retry: %w)", bridge.ErrMediaExpired, err, rerr)
 	}
 	retry := proto.Clone(msg).(*waE2E.Message)
 	setDirectPath(retry, path)
-	data, err = c.Download(ctx, downloadable(retry))
-	if gone(err) {
+	data, err = f.cli.Download(ctx, downloadable(retry))
+	if stale(err) {
 		return nil, fmt.Errorf("%w: %w (after media retry)", bridge.ErrMediaExpired, err)
 	}
 	return data, err
 }
 
-func gone(err error) bool {
-	return errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith404) || errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith410)
+// stale reports a CDN refusal that a media retry may fix.
+func stale(err error) bool {
+	return errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith403) ||
+		errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith404) ||
+		errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith410)
 }
 
-// mediaRetry asks the phone to upload the media again and returns the new direct path.
-func (c *Client) mediaRetry(ctx context.Context, ref bridge.MediaRef, mediaKey []byte) (string, error) {
+// retry asks the phone to upload the media again and returns the new direct path.
+func (f *mediaFetcher) retry(ctx context.Context, ref bridge.MediaRef, mediaKey []byte) (string, error) {
+	if len(mediaKey) == 0 {
+		return "", errors.New("message has no media key")
+	}
 	ch := make(chan *events.MediaRetry, 1)
-	c.mu.Lock()
-	c.retries[ref.ID] = ch
-	c.mu.Unlock()
+	f.mu.Lock()
+	f.waiting[ref.ID] = ch
+	f.mu.Unlock()
 	defer func() {
-		c.mu.Lock()
-		delete(c.retries, ref.ID)
-		c.mu.Unlock()
+		f.mu.Lock()
+		delete(f.waiting, ref.ID)
+		f.mu.Unlock()
 	}()
 
 	info := &types.MessageInfo{
@@ -68,18 +106,18 @@ func (c *Client) mediaRetry(ctx context.Context, ref bridge.MediaRef, mediaKey [
 		},
 		ID: ref.ID,
 	}
-	if err := c.SendMediaRetryReceipt(ctx, info, mediaKey); err != nil {
+	if err := f.cli.SendMediaRetryReceipt(ctx, info, mediaKey); err != nil {
 		return "", err
 	}
 	var evt *events.MediaRetry
 	select {
 	case evt = <-ch:
-	case <-time.After(mediaRetryTimeout):
-		return "", errors.New("no answer from the phone")
+	case <-time.After(f.timeout):
+		return "", fmt.Errorf("no answer from the phone within %s", f.timeout)
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-	notif, err := whatsmeow.DecryptMediaRetryNotification(evt, mediaKey)
+	notif, err := f.decrypt(evt, mediaKey)
 	if err != nil {
 		return "", err
 	}
@@ -90,14 +128,14 @@ func (c *Client) mediaRetry(ctx context.Context, ref bridge.MediaRef, mediaKey [
 }
 
 // onEvent hands media retry answers to the download waiting for them.
-func (c *Client) onEvent(evt any) {
+func (f *mediaFetcher) onEvent(evt any) {
 	e, ok := evt.(*events.MediaRetry)
 	if !ok {
 		return
 	}
-	c.mu.Lock()
-	ch := c.retries[e.MessageID]
-	c.mu.Unlock()
+	f.mu.Lock()
+	ch := f.waiting[e.MessageID]
+	f.mu.Unlock()
 	if ch != nil {
 		select {
 		case ch <- e:
