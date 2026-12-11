@@ -305,13 +305,13 @@ func runBridge(ctx context.Context, opts options) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	rawCli, container, err := wa.Open(ctx, cfg.StateDir, opts.logLevel)
 	if err != nil {
 		return err
 	}
-	defer container.Close()
+	defer func() { _ = container.Close() }()
 	if rawCli.Store.ID == nil {
 		return errRelink
 	}

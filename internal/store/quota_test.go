@@ -12,7 +12,7 @@ func TestQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	const who, dec, jan = "5511911111111@s.whatsapp.net", "2026-12", "2027-01"
 
 	for want := 1; want <= 2; want++ {

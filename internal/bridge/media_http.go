@@ -265,7 +265,7 @@ func (b *Bridge) handleMediaFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "file missing: "+err.Error())
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil || fi.IsDir() {
 		writeError(w, http.StatusNotFound, "file missing")

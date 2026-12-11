@@ -94,7 +94,7 @@ func (w *Webhook) post(ctx context.Context, body []byte) error {
 		// Do not log the URL: it is the secret. url.Error includes it, so unwrap.
 		return fmt.Errorf("post: %w", unwrapURLError(err))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil

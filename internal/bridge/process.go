@@ -175,7 +175,7 @@ func (p *Processor) transcribe(ctx context.Context, path string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(tmp)
+	defer func() { _ = os.RemoveAll(tmp) }()
 	wav := filepath.Join(tmp, "audio.wav")
 	if out, err := p.Exec.Run(ctx, or(p.FFmpeg, "ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
 		"-i", path, "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav); err != nil {

@@ -38,7 +38,7 @@ func (m *Media) Import(ctx context.Context, item store.Media, src string) (store
 	if err != nil {
 		return store.Media{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil {
 		return store.Media{}, err
@@ -121,7 +121,7 @@ func (m *Media) writeFrom(chat, id, ext string, r io.Reader) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(tmp.Name())
+	defer func() { _ = os.Remove(tmp.Name()) }()
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return "", err
