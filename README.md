@@ -420,7 +420,22 @@ On every trigger zap-bridge sends `POST <webhook_url>` with `Content-Type: appli
   "sender_role": "member",
   "quota_used": 3,
   "text": "/zap what time is dinner?",
-  "timestamp": "2026-12-08T22:15:04Z"
+  "timestamp": "2026-12-08T22:15:04Z",
+  "quoted": {
+    "id": "3EB0828D74358089BC3066",
+    "sender": "5511988888888@s.whatsapp.net",
+    "sender_name": "Bob",
+    "text": "Vida Vet flyer",
+    "kind": "image",
+    "timestamp": "2026-12-08T22:10:11Z",
+    "media": {
+      "type": "image",
+      "mime": "image/jpeg",
+      "path": "/var/lib/zap-bridge/media/120363000000000000/3EB0828D74358089BC3066.jpg",
+      "status": "downloaded",
+      "description": "A flyer of the Vida Vet clinic with its address and phone number."
+    }
+  }
 }
 ```
 
@@ -432,6 +447,12 @@ On every trigger zap-bridge sends `POST <webhook_url>` with `Content-Type: appli
 - `quota_used` is the member's calls this month, this one included; `0` for the owner and
   trusted senders, who have no quota.
 - `timestamp` is RFC 3339, UTC.
+- `quoted` is present only when the call replied to (quoted) another message. Its fields come
+  from the bridge's stored copy of that message; `media` appears when the quoted message has a
+  stored media item, with its `transcript` (audio/video) or `description` when one exists. A
+  quoted message the bridge never stored (sent before the bot joined the group) falls back to
+  the copy WhatsApp embeds in the reply: `id` and `sender` are always set, `text` and `kind`
+  when that copy carries them, and `sender_name`, `timestamp` and `media` are absent.
 
 Delivery is retried on network errors, 5xx, 408 and 429, up to 5 tries with backoff
 2 s → 4 s → 8 s → 16 s. Other 4xx responses are not retried. Every failure is logged. The
