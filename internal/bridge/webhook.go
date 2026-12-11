@@ -27,6 +27,32 @@ type TriggerPayload struct {
 	QuotaUsed int       `json:"quota_used"`
 	Text      string    `json:"text"`
 	Timestamp time.Time `json:"timestamp"`
+	// Quoted is the message the call replied to, when it replied to one.
+	Quoted *QuotedPayload `json:"quoted,omitempty"`
+}
+
+// QuotedPayload describes the message a trigger replied to. When the bridge stored that
+// message, every field is filled from the store; otherwise only what WhatsApp embeds in
+// the reply is known, and sender_name and timestamp are absent.
+type QuotedPayload struct {
+	ID         string    `json:"id"`
+	Sender     string    `json:"sender,omitempty"`
+	SenderName string    `json:"sender_name,omitempty"`
+	Text       string    `json:"text,omitempty"`
+	Kind       string    `json:"kind,omitempty"`
+	Timestamp  time.Time `json:"timestamp,omitzero"`
+	// Media is the quoted message's media item, when the bridge stored one.
+	Media *QuotedMedia `json:"media,omitempty"`
+}
+
+// QuotedMedia is the stored media of a quoted message.
+type QuotedMedia struct {
+	Type        string `json:"type"`
+	Mime        string `json:"mime,omitempty"`
+	Path        string `json:"path,omitempty"`
+	Status      string `json:"status"`
+	Description string `json:"description,omitempty"`
+	Transcript  string `json:"transcript,omitempty"`
 }
 
 // Webhook delivers trigger payloads with retry and exponential backoff.
