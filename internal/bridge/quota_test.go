@@ -236,3 +236,41 @@ func TestQuotaMonth(t *testing.T) {
 		}
 	}
 }
+
+func TestQuotaAPI(t *testing.T) {
+	b, _, nt, _, _ := newMembersBridge(t, 1)
+	b.HandleMessage(context.Background(), textMsg(allowedGroup, carolPhone, "C1", "/zap one"))
+	b.HandleMessage(context.Background(), textMsg(allowedGroup, bobPhone, "B1", "/zap one"))
+	b.Wait()
+	h := b.Handler()
+
+	rec, body := doJSON(t, h, http.MethodGet, "/quota", "")
+	usage, _ := body["usage"].([]any)
+	if rec.Code != http.StatusOK || body["month"] != "2026-12" || body["monthly_quota"] != float64(1) ||
+		body["sender_policy"] != SenderModeMembers || len(usage) != 2 {
+		t.Fatalf("GET /quota: %d %v", rec.Code, body)
+	}
+	if rec, body = doJSON(t, h, http.MethodGet, "/quota?month=2026-11", ""); rec.Code != http.StatusOK || len(body["usage"].([]any)) != 0 {
+		t.Fatalf("an empty month: %d %v", rec.Code, body)
+	}
+	if rec, _ = doJSON(t, h, http.MethodGet, "/quota?month=2026-13", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("a bad month must be refused, got %d", rec.Code)
+	}
+
+	// Reset by LID: it resolves to Carol's phone JID, under which the usage is kept.
+	rec, body = doJSON(t, h, http.MethodPost, "/quota/reset", `{"sender":"`+carolLID.String()+`"}`)
+	if rec.Code != http.StatusOK || body["sender"] != carolPhone.String() || body["reset"] != true {
+		t.Fatalf("POST /quota/reset: %d %v", rec.Code, body)
+	}
+	b.HandleMessage(context.Background(), textMsg(allowedGroup, carolPhone, "C2", "/zap again"))
+	b.Wait()
+	if len(nt.sent) != 3 || nt.sent[2].QuotaUsed != 1 {
+		t.Fatalf("after a reset the quota starts over: %+v", nt.sent)
+	}
+
+	for _, bad := range []string{`{}`, `{"sender":"5511"}`, `{"sender":"` + allowedGroup.String() + `"}`, `{"who":"x"}`} {
+		if rec, _ := doJSON(t, h, http.MethodPost, "/quota/reset", bad); rec.Code != http.StatusBadRequest {
+			t.Errorf("reset %s: want 400, got %d", bad, rec.Code)
+		}
+	}
+}

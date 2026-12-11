@@ -38,6 +38,8 @@ func (b *Bridge) Handler() http.Handler {
 	mux.HandleFunc("POST /send", b.handleSend)
 	mux.HandleFunc("GET /messages", b.handleMessages)
 	mux.HandleFunc("GET /healthz", b.handleHealth)
+	mux.HandleFunc("GET /quota", b.handleQuota)
+	mux.HandleFunc("POST /quota/reset", b.handleQuotaReset)
 	if b.Media != nil {
 		mux.HandleFunc("POST /media/fetch", b.handleMediaFetch)
 		mux.HandleFunc("POST /media/retry", b.handleMediaRetry)
