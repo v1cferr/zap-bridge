@@ -294,7 +294,7 @@ func runBridge(ctx context.Context, opts options) error {
 	if err != nil {
 		return fmt.Errorf("config allowed_senders: %w", err)
 	}
-	if len(senders) == 0 {
+	if len(senders) == 0 && cfg.SenderPolicy == config.SenderPolicyAllowlist {
 		logger.Warn("allowed_senders is empty: messages are stored but nobody can call the bot")
 	}
 
@@ -331,7 +331,8 @@ func runBridge(ctx context.Context, opts options) error {
 	b := &bridge.Bridge{
 		WA: cli, Policy: policy, Store: st, Senders: senders, Prefix: cfg.Prefix,
 		Notifier: bridge.NewWebhook(cfg.WebhookURL, logger), Log: logger,
-		RefusalText: cfg.RefusalText,
+		RefusalText: cfg.RefusalText, NoReplyTrigger: !cfg.ReplyTriggerEnabled(),
+		SenderPolicy: cfg.SenderPolicy, MonthlyQuota: cfg.MonthlyQuota, QuotaText: cfg.QuotaText,
 		Media: &bridge.Media{
 			Store: st, DL: cli, Dir: filepath.Join(cfg.StateDir, "media"),
 			MaxBytes: cfg.MediaMaxBytes(), Stickers: cfg.DownloadStickers,
@@ -341,6 +342,21 @@ func runBridge(ctx context.Context, opts options) error {
 			Store: st, Exec: bridge.OSExec{}, WhisperModel: cfg.WhisperModel,
 			Language: cfg.TranscribeLanguage, Frames: cfg.VideoFrames, Log: logger,
 		},
+	}
+	if cfg.SenderPolicy == config.SenderPolicyMembers {
+		if len(policy.Owner) == 0 {
+			logger.Warn("sender_policy members without owner: every caller outside allowed_senders has a quota")
+		}
+		if cfg.NtfyTopicFile != "" {
+			b.Ntfy = &bridge.Ntfy{
+				Server: cfg.NtfyServer, TopicFile: cfg.NtfyTopicFile,
+				Client: &http.Client{Timeout: bridge.NtfyTimeout},
+			}
+		} else {
+			logger.Info("ntfy_topic_file is not set: calls are not notified")
+		}
+		logger.Info("sender_policy members: any member of an active group can call the bot",
+			"monthly_quota", cfg.MonthlyQuota)
 	}
 	if cfg.WhisperModel == "" {
 		logger.Info("whisper_model is not set: audio and video get no transcripts")

@@ -138,3 +138,56 @@ import_root = "/home/me/zapfast"
 		t.Fatal("video_frames = 100 must be refused")
 	}
 }
+
+func TestSenderPolicy(t *testing.T) {
+	cfg, err := Load(writeConfig(t, `allowed_groups = ["120363000000000000@g.us"]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SenderPolicy != SenderPolicyAllowlist || cfg.MonthlyQuota != DefaultMonthlyQuota ||
+		cfg.QuotaText != "Você já usou suas 10 chamadas do mês. O limite volta no dia 1." ||
+		cfg.NtfyTopicFile != "" || cfg.NtfyServer != DefaultNtfyServer {
+		t.Fatalf("an old config must keep the allowlist sender policy and get the defaults: %+v", cfg)
+	}
+
+	cfg, err = Load(writeConfig(t, `
+sender_policy = "members"
+monthly_quota = 3
+ntfy_topic_file = "/run/secrets/ntfy_topic"
+ntfy_server = "https://ntfy.example/"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SenderPolicy != SenderPolicyMembers || cfg.MonthlyQuota != 3 ||
+		cfg.QuotaText != "Você já usou suas 3 chamadas do mês. O limite volta no dia 1." ||
+		cfg.NtfyTopicFile != "/run/secrets/ntfy_topic" || cfg.NtfyServer != "https://ntfy.example" {
+		t.Fatalf("unexpected config: %+v", cfg)
+	}
+
+	if cfg, err = Load(writeConfig(t, "quota_text = \"chega\"\n")); err != nil || cfg.QuotaText != "chega" {
+		t.Fatalf("quota_text must be kept: %v %+v", err, cfg)
+	}
+	if _, err := Load(writeConfig(t, `sender_policy = "everyone"`)); err == nil {
+		t.Fatal("an unknown sender_policy must be rejected")
+	}
+	if _, err := Load(writeConfig(t, "monthly_quota = -1\n")); err == nil {
+		t.Fatal("a negative monthly_quota must be rejected")
+	}
+}
+
+func TestReplyTrigger(t *testing.T) {
+	for body, want := range map[string]bool{
+		"":                        true,
+		"reply_trigger = true\n":  true,
+		"reply_trigger = false\n": false,
+	} {
+		cfg, err := Load(writeConfig(t, body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.ReplyTriggerEnabled(); got != want {
+			t.Errorf("%q: reply trigger %v, want %v", body, got, want)
+		}
+	}
+}

@@ -28,16 +28,58 @@ A message calls the bot only if all three checks pass, **in this order**:
    [Which groups are active](#which-groups-are-active)). Anything else (other groups, direct
    messages) is not stored.
 2. **Allowed sender**: the author is in `allowed_senders`, by phone JID or LID. Messages from
-   other members are stored (as context) but never trigger.
+   other members are stored (as context) but never trigger. Under
+   `sender_policy = "members"` this step lets every member through (see
+   [Members and the monthly quota](#members-and-the-monthly-quota)).
 3. **Trigger**: one of
    - the text starts with the prefix (default `/zap`): case-insensitive, leading spaces and
      newlines are ignored, and the prefix must end at a word boundary (`/zapper` does not
      count);
    - the message @mentions the bot (its phone JID or its LID);
-   - the message is a reply (quote) to one of the bot's own messages.
+   - the message is a reply (quote) to one of the bot's own messages, unless
+     `reply_trigger = false`. With it off, a reply to the bot calls it only when the reply
+     itself starts with the prefix or mentions the bot.
 
 A mention or a reply only satisfies step 3. It never lets a sender who is not on the list
 through. The bot's own messages never trigger.
+
+## Members and the monthly quota
+
+`sender_policy` picks who may call the bot in an active group:
+
+- **`allowlist`** (the default, so older configs keep working): only `allowed_senders`.
+- **`members`**: any member of the group. Each call is then sorted by who made it:
+
+| Who                    | `sender_role` | Quota           | ntfy notice |
+| ---------------------- | ------------- | --------------- | ----------- |
+| `owner`                | `owner`       | none            | no          |
+| `allowed_senders`      | `trusted`     | none            | yes         |
+| anyone else            | `member`      | `monthly_quota` | yes         |
+
+The quota counts calls per person per calendar month in America/Sao_Paulo, so it starts over
+at midnight on the 1st, Brasília time. A person is counted by phone JID whenever WhatsApp's LID
+mapping knows it, so calling by LID in one group and by phone number in another does not give
+anyone a second quota. The counts live in the `quota_usage` table of `messages.db`.
+
+A member's call past the quota never reaches the webhook. The first one of the month gets one
+reply, quoting it, with `quota_text` (default "Você já usou suas 10 chamadas do mês. O limite
+volta no dia 1.", with the configured quota), and the owner gets an ntfy notice that the member
+went over. Later calls that month are only logged. `POST /quota/reset` gives someone the full
+quota back.
+
+### ntfy notices
+
+With `ntfy_topic_file` set, every call by anyone but the owner sends a notice to
+`ntfy_server` (default `https://ntfy.sh`):
+
+- title `Zapfast: /zap de <name>` (the configured prefix, and the sender's WhatsApp name);
+- body `<group> · <n>/<quota> no mês · <text>` for a member, `<group> · <text>` for a trusted
+  sender, with the text cut at 200 characters.
+
+The topic is read from the file on each notice (for example the sops secret
+`/run/secrets/ntfy_topic`), sent in the JSON body rather than the URL, and never logged: anyone
+who knows it can read the notices. Each notice runs in the background with a 5 s timeout, so a
+slow or failing ntfy server never delays or blocks a call; failures are only logged.
 
 ## Which groups are active
 
@@ -75,7 +117,12 @@ be used to make the bot spam a group. A group whose lookup failed gets no refusa
   `allowlist` if you want to approve each group explicitly.
 - **Localhost only.** The HTTP API has no authentication of its own. zap-bridge refuses to
   start if `listen` is not a loopback address (`127.0.0.1`, `::1` or `localhost`).
-- **Secrets stay out of git and the Nix store.** The webhook URL is the only secret. Put it in
+- **`members` trade-off.** With `sender_policy = "members"` anyone in an active group can
+  start a run. The monthly quota bounds what each person can spend, and the ntfy notices show
+  the owner every call; the webhook gets `sender_role` so the Orca bot can limit what it shares
+  with members.
+- **Secrets stay out of git and the Nix store.** The webhook URL is the main secret; the ntfy
+  topic stays in its own file (`ntfy_topic_file`) and is never logged. Put it in
   `config.toml` (gitignored, `chmod 600`) or in the `ZAP_BRIDGE_WEBHOOK_URL` environment
   variable, for example through a systemd `EnvironmentFile`. It is never logged. The repo ships
   only `config.example.toml`.
@@ -186,11 +233,17 @@ $EDITOR ~/.config/zap-bridge/config.toml
 | Key                   | Default                     | Meaning                                                       |
 | --------------------- | --------------------------- | ------------------------------------------------------------- |
 | `group_policy`        | `allowlist`                 | `allowlist` or `owner_admin` (see above).                     |
-| `owner`               | (required for owner_admin)  | The owner's phone JID and LID, for `owner_admin`.             |
+| `owner`               | (required for owner_admin)  | The owner's phone JID and LID (`owner_admin`, `members`).     |
 | `allowed_groups`      | (required for allowlist)    | Group JIDs (`…@g.us`) always served.                          |
 | `allowed_senders`     | empty (nobody can trigger)  | Phone JIDs (`…@s.whatsapp.net`) and/or LIDs (`…@lid`).        |
 | `refusal_text`        | "Só funciono em grupos…"    | Reply to a call in a group that is not active (owner_admin).  |
+| `sender_policy`       | `allowlist`                 | `allowlist` or `members` (see above).                         |
+| `monthly_quota`       | `10`                        | Calls per member per month, under `members`.                  |
+| `quota_text`          | "Você já usou suas 10…"     | Reply, once a month, to a member over the quota.              |
+| `ntfy_topic_file`     | empty (no notices)          | File holding the ntfy topic, e.g. `/run/secrets/ntfy_topic`.  |
+| `ntfy_server`         | `https://ntfy.sh`           | ntfy server for the notices.                                  |
 | `prefix`              | `/zap`                      | Command prefix.                                               |
+| `reply_trigger`       | `true`                      | A reply quoting the bot calls it. `false`: prefix or mention. |
 | `webhook_url`         | (required)                  | Orca bot webhook. Secret. `ZAP_BRIDGE_WEBHOOK_URL` wins.      |
 | `listen`              | `127.0.0.1:8787`            | HTTP API address. Loopback only.                              |
 | `state_dir`           | `~/.local/state/zap-bridge` | Session and message databases (`$XDG_STATE_HOME` honored).    |
@@ -364,6 +417,8 @@ On every trigger zap-bridge sends `POST <webhook_url>` with `Content-Type: appli
   "id": "3EB0C767D26A1D8E6E2B",
   "sender": "5511999999999@s.whatsapp.net",
   "sender_name": "Alice",
+  "sender_role": "member",
+  "quota_used": 3,
   "text": "/zap what time is dinner?",
   "timestamp": "2026-12-08T22:15:04Z"
 }
@@ -371,6 +426,11 @@ On every trigger zap-bridge sends `POST <webhook_url>` with `Content-Type: appli
 
 - `text` is the full message text, prefix included (for an image or video it is the caption).
 - `sender` may be a LID (`…@lid`) in groups that use LID addressing.
+- `sender_name` is the sender's WhatsApp name (push name).
+- `sender_role` is `owner` (listed in `owner`), `trusted` (in `allowed_senders`) or `member`
+  (anyone else, only under `sender_policy = "members"`).
+- `quota_used` is the member's calls this month, this one included; `0` for the owner and
+  trusted senders, who have no quota.
 - `timestamp` is RFC 3339, UTC.
 
 Delivery is retried on network errors, 5xx, 408 and 429, up to 5 tries with backoff
@@ -573,6 +633,34 @@ Serves the item's file with its MIME type: the media itself, the thumbnail when 
 
 Stores the bot's description and sets `described_at`; returns the item. 400 for an empty
 description, 403 for a group that is not active, 404 for an unknown item.
+
+### `GET /quota?month=`
+
+This month's quota usage, or that of `month` (`YYYY-MM`, America/Sao_Paulo), most calls first:
+
+```json
+{
+  "month": "2026-12",
+  "sender_policy": "members",
+  "monthly_quota": 10,
+  "usage": [
+    { "sender": "5511999999999@s.whatsapp.net", "name": "Alice", "month": "2026-12", "count": 10, "warned": true }
+  ]
+}
+```
+
+`warned` means the over-quota reply was already sent this month.
+
+### `POST /quota/reset`
+
+```json
+{ "sender": "5511999999999@s.whatsapp.net" }
+```
+
+Forgets the sender's usage this month: they get the full quota back, and the over-quota reply
+again if they run out. A LID is resolved to the phone JID the usage is kept under. Returns
+`200 {"sender": "...", "month": "2026-12", "reset": true|false}`, `reset` being false when there
+was nothing to forget; 400 when `sender` is not a phone JID or a LID.
 
 ### `GET /healthz`
 

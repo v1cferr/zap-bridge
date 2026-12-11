@@ -32,6 +32,22 @@ const (
 	DefaultTranscribeLanguage = "pt"
 	// DefaultVideoFrames is how many frames are extracted from each video.
 	DefaultVideoFrames = 4
+	// DefaultMonthlyQuota is how many calls a member may make per month under
+	// SenderPolicyMembers.
+	DefaultMonthlyQuota = 10
+	// DefaultQuotaTextFormat is the reply to a member over the quota; %d is the quota.
+	DefaultQuotaTextFormat = "Você já usou suas %d chamadas do mês. O limite volta no dia 1."
+	// DefaultNtfyServer is the ntfy server that receives the call notifications.
+	DefaultNtfyServer = "https://ntfy.sh"
+)
+
+// Sender policies: who may call the bot in an active group.
+const (
+	// SenderPolicyAllowlist lets only the owner and allowed_senders call the bot.
+	SenderPolicyAllowlist = "allowlist"
+	// SenderPolicyMembers lets any member of an active group call the bot, with a
+	// monthly quota for everyone who is neither the owner nor in allowed_senders.
+	SenderPolicyMembers = "members"
 )
 
 // Group policies: how the bridge decides which groups it serves.
@@ -56,10 +72,26 @@ type Config struct {
 	// RefusalText is the reply to a call in a group that is not served (PolicyOwnerAdmin).
 	RefusalText string `toml:"refusal_text"`
 	// AllowedSenders lists the user JIDs allowed to trigger the bot.
-	// Both phone JIDs (…@s.whatsapp.net) and LIDs (…@lid) are accepted.
+	// Both phone JIDs (…@s.whatsapp.net) and LIDs (…@lid) are accepted. Under
+	// SenderPolicyMembers they are the trusted senders: no quota, but notified.
 	AllowedSenders []string `toml:"allowed_senders"`
+	// SenderPolicy is SenderPolicyAllowlist (the default) or SenderPolicyMembers.
+	SenderPolicy string `toml:"sender_policy"`
+	// MonthlyQuota is how many calls a member may make per calendar month
+	// (America/Sao_Paulo) under SenderPolicyMembers.
+	MonthlyQuota int `toml:"monthly_quota"`
+	// QuotaText is the reply, sent once a month, to a member over the quota.
+	QuotaText string `toml:"quota_text"`
+	// NtfyTopicFile is the path of a file holding the ntfy topic (a secret, never
+	// logged). Empty disables the notifications.
+	NtfyTopicFile string `toml:"ntfy_topic_file"`
+	// NtfyServer is the ntfy server URL.
+	NtfyServer string `toml:"ntfy_server"`
 	// Prefix is the command prefix that triggers the bot, matched case-insensitively.
 	Prefix string `toml:"prefix"`
+	// ReplyTrigger makes a reply quoting one of the bot's messages call the bot. Nil
+	// (unset) means true; read it through ReplyTriggerEnabled.
+	ReplyTrigger *bool `toml:"reply_trigger"`
 	// WebhookURL receives a POST for every trigger. It is a secret.
 	WebhookURL string `toml:"webhook_url"`
 	// Listen is the HTTP API address. It must be a loopback address.
@@ -142,6 +174,28 @@ func Load(path string) (*Config, error) {
 	if cfg.RefusalText == "" {
 		cfg.RefusalText = DefaultRefusalText
 	}
+	if cfg.MonthlyQuota == 0 {
+		cfg.MonthlyQuota = DefaultMonthlyQuota
+	}
+	if cfg.MonthlyQuota < 0 {
+		return nil, errors.New("config: monthly_quota must be positive")
+	}
+	if cfg.QuotaText == "" {
+		cfg.QuotaText = fmt.Sprintf(DefaultQuotaTextFormat, cfg.MonthlyQuota)
+	}
+	cfg.NtfyTopicFile = strings.TrimSpace(cfg.NtfyTopicFile)
+	cfg.NtfyServer = strings.TrimRight(strings.TrimSpace(cfg.NtfyServer), "/")
+	if cfg.NtfyServer == "" {
+		cfg.NtfyServer = DefaultNtfyServer
+	}
+	cfg.SenderPolicy = strings.TrimSpace(cfg.SenderPolicy)
+	switch cfg.SenderPolicy {
+	case "":
+		cfg.SenderPolicy = SenderPolicyAllowlist
+	case SenderPolicyAllowlist, SenderPolicyMembers:
+	default:
+		return nil, fmt.Errorf("config: sender_policy %q must be %q or %q", cfg.SenderPolicy, SenderPolicyAllowlist, SenderPolicyMembers)
+	}
 	cfg.Prefix = strings.TrimSpace(cfg.Prefix)
 	cfg.GroupPolicy = strings.TrimSpace(cfg.GroupPolicy)
 	switch cfg.GroupPolicy {
@@ -191,6 +245,9 @@ func checkLoopback(addr string) error {
 	}
 	return nil
 }
+
+// ReplyTriggerEnabled reports whether a reply to the bot calls it (default true).
+func (c *Config) ReplyTriggerEnabled() bool { return c.ReplyTrigger == nil || *c.ReplyTrigger }
 
 // MediaMaxBytes returns media_max_mb in bytes.
 func (c *Config) MediaMaxBytes() int64 { return int64(c.MediaMaxMB) << 20 }

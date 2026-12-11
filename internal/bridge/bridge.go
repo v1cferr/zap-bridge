@@ -47,18 +47,31 @@ type Notifier interface {
 type Bridge struct {
 	WA WAClient
 	// Policy decides which groups are active (served).
-	Policy   *Policy
-	Store    *store.Store
-	Senders  JIDSet
-	Prefix   string
-	Notifier Notifier
-	Log      *slog.Logger
+	Policy  *Policy
+	Store   *store.Store
+	Senders JIDSet
+	Prefix  string
+	// NoReplyTrigger stops a reply quoting the bot from calling it; only the prefix
+	// and a mention of the bot do. The zero value keeps replies as triggers.
+	NoReplyTrigger bool
+	Notifier       Notifier
+	Log            *slog.Logger
 	// RefusalText answers a call in a group the policy refuses. Empty disables it.
 	RefusalText string
 	// Media downloads the media of active groups. Nil disables media handling.
 	Media *Media
 	// Processor transcribes audio and extracts video frames in the background. Optional.
 	Processor *Processor
+
+	// SenderPolicy is SenderModeAllowlist (the default: only Senders call the bot) or
+	// SenderModeMembers (anyone in an active group, with a quota for members).
+	SenderPolicy string
+	// MonthlyQuota is how many calls a member may make per month (SenderModeMembers).
+	MonthlyQuota int
+	// QuotaText answers, once a month, a member over the quota. Empty sends nothing.
+	QuotaText string
+	// Ntfy notifies the owner of calls by others (SenderModeMembers). Nil disables it.
+	Ntfy *Ntfy
 
 	// ctx bounds the background work started by HandleMessage.
 	ctx context.Context
@@ -164,23 +177,31 @@ func (b *Bridge) HandleMessage(ctx context.Context, evt *events.Message) {
 	if !b.isTrigger(info, content) {
 		return
 	}
-	b.Log.Info("trigger", "chat", m.Chat, "id", m.ID, "sender", m.Sender)
+	c := b.identify(ctx, info)
+	if !b.admit(ctx, info, m.Text, &c) {
+		return
+	}
+	b.Log.Info("trigger", "chat", m.Chat, "id", m.ID, "sender", m.Sender, "role", c.role, "quota_used", c.used)
 	b.wg.Add(1)
 	go func() {
 		defer b.wg.Done()
-		b.handleTrigger(ctx, info, m)
+		b.handleTrigger(ctx, info, m, c)
 	}()
 }
 
 // isTrigger decides whether a stored message calls the bot. The group was already
 // checked by HandleMessage; the sender is checked next and only then the trigger, so
 // a mention of the bot or a reply to it never authorizes a sender off the allowlist.
+// Under SenderModeMembers every member of the group may call; the quota comes later.
 func (b *Bridge) isTrigger(info types.MessageInfo, c content) bool {
-	return b.Senders.Has(info.Sender, info.SenderAlt) && b.callsBot(info, c)
+	if b.SenderPolicy != SenderModeMembers && !b.Senders.Has(info.Sender, info.SenderAlt) {
+		return false
+	}
+	return b.callsBot(info, c)
 }
 
-// callsBot reports whether a message is addressed to the bot (prefix, mention or
-// reply), whoever sent it.
+// callsBot reports whether a message is addressed to the bot (prefix, mention or,
+// unless NoReplyTrigger is set, a reply to it), whoever sent it.
 func (b *Bridge) callsBot(info types.MessageInfo, c content) bool {
 	if info.IsFromMe || c.text == "" || c.kind == KindReaction {
 		return false
@@ -188,7 +209,7 @@ func (b *Bridge) callsBot(info types.MessageInfo, c content) bool {
 	own := b.WA.OwnJIDs()
 	return HasPrefix(c.text, b.Prefix) ||
 		Mentions(c.mentioned, own...) ||
-		(c.quotedID != "" && c.quotedSender != "" && Mentions([]string{c.quotedSender}, own...))
+		(!b.NoReplyTrigger && c.quotedID != "" && c.quotedSender != "" && Mentions([]string{c.quotedSender}, own...))
 }
 
 // refuse replies once with RefusalText, quoting the call, unless the group was
@@ -212,7 +233,7 @@ func (b *Bridge) refuse(ctx context.Context, info types.MessageInfo, c content, 
 	b.refusalMu.Unlock()
 
 	b.Log.Info("refusing call in inactive group", "chat", chat.String(), "id", info.ID, "status", status.String())
-	quote := &store.Message{Chat: chat.String(), ID: info.ID, Sender: info.Sender.ToNonAD().String(), Text: c.text}
+	quote := quoteOf(info, c.text)
 	b.wg.Add(1)
 	go func() {
 		defer b.wg.Done()
@@ -220,6 +241,13 @@ func (b *Bridge) refuse(ctx context.Context, info types.MessageInfo, c content, 
 			b.Log.Warn("send refusal", "chat", chat.String(), "err", err)
 		}
 	}()
+}
+
+// quoteOf is the stored form of a message, for SendText to quote it.
+func quoteOf(info types.MessageInfo, text string) *store.Message {
+	return &store.Message{
+		Chat: normalize(info.Chat).String(), ID: info.ID, Sender: info.Sender.ToNonAD().String(), Text: text,
+	}
 }
 
 // saveMedia records and downloads the media of a new message.
@@ -244,7 +272,7 @@ func isMediaKind(kind string) bool {
 	return false
 }
 
-func (b *Bridge) handleTrigger(ctx context.Context, info types.MessageInfo, m store.Message) {
+func (b *Bridge) handleTrigger(ctx context.Context, info types.MessageInfo, m store.Message, c caller) {
 	if err := b.WA.React(ctx, info.Chat, info.Sender.ToNonAD(), info.ID, PendingReaction); err != nil {
 		b.Log.Warn("react pending", "chat", m.Chat, "id", m.ID, "err", err)
 	}
@@ -254,9 +282,12 @@ func (b *Bridge) handleTrigger(ctx context.Context, info types.MessageInfo, m st
 		ID:         m.ID,
 		Sender:     m.Sender,
 		SenderName: m.SenderName,
+		SenderRole: c.role,
+		QuotaUsed:  c.used,
 		Text:       m.Text,
 		Timestamp:  m.Timestamp,
 	}
+	b.notifyCall(c, p.ChatName, m.Text)
 	// Webhook.Send logs every failure itself.
 	_ = b.Notifier.Send(ctx, p)
 }

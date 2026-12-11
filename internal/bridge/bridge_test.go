@@ -341,3 +341,32 @@ func TestMessagesAndHealth(t *testing.T) {
 		t.Fatalf("healthz: %d %v", rec.Code, out)
 	}
 }
+
+func TestReplyTriggerOff(t *testing.T) {
+	quoteBot := &waE2E.ContextInfo{StanzaID: proto.String("BOTMSG"), Participant: proto.String(botPhone.String())}
+	replyMention := &waE2E.ContextInfo{
+		StanzaID: proto.String("BOTMSG"), Participant: proto.String(botPhone.String()),
+		MentionedJID: []string{botPhone.String()},
+	}
+	cases := []struct {
+		name string
+		evt  *events.Message
+		want bool
+	}{
+		{"plain reply to the bot", extMsg(allowedGroup, alicePhone, "X", "thanks!", quoteBot), false},
+		{"reply to the bot with the prefix", extMsg(allowedGroup, alicePhone, "X", "/zap and tomorrow?", quoteBot), true},
+		{"reply to the bot mentioning it", extMsg(allowedGroup, alicePhone, "X", "@bot and tomorrow?", replyMention), true},
+		{"prefix", textMsg(allowedGroup, alicePhone, "X", "/zap hi"), true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			b, _, nt := newTestBridge(t)
+			b.NoReplyTrigger = true
+			b.HandleMessage(context.Background(), c.evt)
+			b.Wait()
+			if got := len(nt.sent) == 1; got != c.want {
+				t.Fatalf("triggered=%v, want %v", got, c.want)
+			}
+		})
+	}
+}

@@ -15,13 +15,18 @@ import (
 
 // TriggerPayload is the JSON body POSTed to the webhook when someone calls the bot.
 type TriggerPayload struct {
-	Chat       string    `json:"chat"`
-	ChatName   string    `json:"chat_name"`
-	ID         string    `json:"id"`
-	Sender     string    `json:"sender"`
-	SenderName string    `json:"sender_name"`
-	Text       string    `json:"text"`
-	Timestamp  time.Time `json:"timestamp"`
+	Chat       string `json:"chat"`
+	ChatName   string `json:"chat_name"`
+	ID         string `json:"id"`
+	Sender     string `json:"sender"`
+	SenderName string `json:"sender_name"`
+	// SenderRole is RoleOwner, RoleTrusted or RoleMember.
+	SenderRole string `json:"sender_role"`
+	// QuotaUsed is the member's call count this month, this call included; 0 for the
+	// owner and trusted senders, who have no quota.
+	QuotaUsed int       `json:"quota_used"`
+	Text      string    `json:"text"`
+	Timestamp time.Time `json:"timestamp"`
 }
 
 // Webhook delivers trigger payloads with retry and exponential backoff.
