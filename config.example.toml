@@ -8,7 +8,8 @@
 #                 every group the owner administers and the bot joins, without listing them.
 group_policy = "allowlist"
 
-# The owner, for group_policy = "owner_admin": the phone JID and the LID of one person.
+# The owner, for group_policy = "owner_admin" and sender_policy = "members": the phone JID
+# and the LID of one person.
 # The LID is optional but recommended, since LID-addressed groups only show the LID.
 # owner = [
 #   "5511999999999@s.whatsapp.net",
@@ -31,6 +32,25 @@ allowed_senders = [
   "5511999999999@s.whatsapp.net",
   # "123456789012345@lid",
 ]
+
+# Who may call the bot in an active group:
+#   "allowlist" (default) only allowed_senders.
+#   "members"   any member of the group. owner: no quota, no notice. allowed_senders: no
+#               quota, but an ntfy notice. Everyone else: monthly_quota calls per month
+#               (America/Sao_Paulo) and an ntfy notice. Set owner for this policy.
+# sender_policy = "members"
+
+# members only: calls per member per calendar month. Default 10.
+# monthly_quota = 10
+
+# members only: the reply, quoting the call, the first time a member goes over the quota in
+# a month. Later calls that month are ignored silently. Default:
+# quota_text = "Você já usou suas 10 chamadas do mês. O limite volta no dia 1."
+
+# members only: file holding the ntfy topic that receives a notice for every call by anyone
+# but the owner. The topic is a secret and is never logged. Empty (default): no notices.
+# ntfy_topic_file = "/run/secrets/ntfy_topic"
+# ntfy_server = "https://ntfy.sh"
 
 # Command prefix, matched case-insensitively after leading spaces. Default "/zap".
 prefix = "/zap"
