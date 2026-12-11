@@ -175,3 +175,19 @@ ntfy_server = "https://ntfy.example/"
 		t.Fatal("a negative monthly_quota must be rejected")
 	}
 }
+
+func TestReplyTrigger(t *testing.T) {
+	for body, want := range map[string]bool{
+		"":                        true,
+		"reply_trigger = true\n":  true,
+		"reply_trigger = false\n": false,
+	} {
+		cfg, err := Load(writeConfig(t, body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.ReplyTriggerEnabled(); got != want {
+			t.Errorf("%q: reply trigger %v, want %v", body, got, want)
+		}
+	}
+}

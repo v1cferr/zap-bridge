@@ -331,7 +331,7 @@ func runBridge(ctx context.Context, opts options) error {
 	b := &bridge.Bridge{
 		WA: cli, Policy: policy, Store: st, Senders: senders, Prefix: cfg.Prefix,
 		Notifier: bridge.NewWebhook(cfg.WebhookURL, logger), Log: logger,
-		RefusalText:  cfg.RefusalText,
+		RefusalText: cfg.RefusalText, NoReplyTrigger: !cfg.ReplyTriggerEnabled(),
 		SenderPolicy: cfg.SenderPolicy, MonthlyQuota: cfg.MonthlyQuota, QuotaText: cfg.QuotaText,
 		Media: &bridge.Media{
 			Store: st, DL: cli, Dir: filepath.Join(cfg.StateDir, "media"),

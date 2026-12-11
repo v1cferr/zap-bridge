@@ -34,7 +34,9 @@ A message calls the bot only if all three checks pass, **in this order**:
      newlines are ignored, and the prefix must end at a word boundary (`/zapper` does not
      count);
    - the message @mentions the bot (its phone JID or its LID);
-   - the message is a reply (quote) to one of the bot's own messages.
+   - the message is a reply (quote) to one of the bot's own messages, unless
+     `reply_trigger = false`. With it off, a reply to the bot calls it only when the reply
+     itself starts with the prefix or mentions the bot.
 
 A mention or a reply only satisfies step 3. It never lets a sender who is not on the list
 through. The bot's own messages never trigger.
@@ -191,6 +193,7 @@ $EDITOR ~/.config/zap-bridge/config.toml
 | `allowed_senders`     | empty (nobody can trigger)  | Phone JIDs (`…@s.whatsapp.net`) and/or LIDs (`…@lid`).        |
 | `refusal_text`        | "Só funciono em grupos…"    | Reply to a call in a group that is not active (owner_admin).  |
 | `prefix`              | `/zap`                      | Command prefix.                                               |
+| `reply_trigger`       | `true`                      | A reply quoting the bot calls it. `false`: prefix or mention. |
 | `webhook_url`         | (required)                  | Orca bot webhook. Secret. `ZAP_BRIDGE_WEBHOOK_URL` wins.      |
 | `listen`              | `127.0.0.1:8787`            | HTTP API address. Loopback only.                              |
 | `state_dir`           | `~/.local/state/zap-bridge` | Session and message databases (`$XDG_STATE_HOME` honored).    |

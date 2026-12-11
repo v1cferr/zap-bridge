@@ -35,6 +35,12 @@ allowed_senders = [
 # Command prefix, matched case-insensitively after leading spaces. Default "/zap".
 prefix = "/zap"
 
+# Whether a reply quoting one of the bot's messages calls the bot. Default true. With
+# false only the prefix and an @mention of the bot call it, so a casual "thanks" in reply
+# to the bot does not start a run; a reply that starts with the prefix or mentions the
+# bot still does.
+# reply_trigger = true
+
 # Orca bot webhook that receives every trigger. Secret. Leave it out here and set
 # ZAP_BRIDGE_WEBHOOK_URL instead (for example in a systemd EnvironmentFile).
 # webhook_url = "https://example.invalid/hooks/REPLACE_ME"

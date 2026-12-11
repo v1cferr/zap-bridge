@@ -89,6 +89,9 @@ type Config struct {
 	NtfyServer string `toml:"ntfy_server"`
 	// Prefix is the command prefix that triggers the bot, matched case-insensitively.
 	Prefix string `toml:"prefix"`
+	// ReplyTrigger makes a reply quoting one of the bot's messages call the bot. Nil
+	// (unset) means true; read it through ReplyTriggerEnabled.
+	ReplyTrigger *bool `toml:"reply_trigger"`
 	// WebhookURL receives a POST for every trigger. It is a secret.
 	WebhookURL string `toml:"webhook_url"`
 	// Listen is the HTTP API address. It must be a loopback address.
@@ -242,6 +245,9 @@ func checkLoopback(addr string) error {
 	}
 	return nil
 }
+
+// ReplyTriggerEnabled reports whether a reply to the bot calls it (default true).
+func (c *Config) ReplyTriggerEnabled() bool { return c.ReplyTrigger == nil || *c.ReplyTrigger }
 
 // MediaMaxBytes returns media_max_mb in bytes.
 func (c *Config) MediaMaxBytes() int64 { return int64(c.MediaMaxMB) << 20 }

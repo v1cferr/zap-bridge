@@ -47,12 +47,15 @@ type Notifier interface {
 type Bridge struct {
 	WA WAClient
 	// Policy decides which groups are active (served).
-	Policy   *Policy
-	Store    *store.Store
-	Senders  JIDSet
-	Prefix   string
-	Notifier Notifier
-	Log      *slog.Logger
+	Policy  *Policy
+	Store   *store.Store
+	Senders JIDSet
+	Prefix  string
+	// NoReplyTrigger stops a reply quoting the bot from calling it; only the prefix
+	// and a mention of the bot do. The zero value keeps replies as triggers.
+	NoReplyTrigger bool
+	Notifier       Notifier
+	Log            *slog.Logger
 	// RefusalText answers a call in a group the policy refuses. Empty disables it.
 	RefusalText string
 	// Media downloads the media of active groups. Nil disables media handling.
@@ -197,8 +200,8 @@ func (b *Bridge) isTrigger(info types.MessageInfo, c content) bool {
 	return b.callsBot(info, c)
 }
 
-// callsBot reports whether a message is addressed to the bot (prefix, mention or
-// reply), whoever sent it.
+// callsBot reports whether a message is addressed to the bot (prefix, mention or,
+// unless NoReplyTrigger is set, a reply to it), whoever sent it.
 func (b *Bridge) callsBot(info types.MessageInfo, c content) bool {
 	if info.IsFromMe || c.text == "" || c.kind == KindReaction {
 		return false
@@ -206,7 +209,7 @@ func (b *Bridge) callsBot(info types.MessageInfo, c content) bool {
 	own := b.WA.OwnJIDs()
 	return HasPrefix(c.text, b.Prefix) ||
 		Mentions(c.mentioned, own...) ||
-		(c.quotedID != "" && c.quotedSender != "" && Mentions([]string{c.quotedSender}, own...))
+		(!b.NoReplyTrigger && c.quotedID != "" && c.quotedSender != "" && Mentions([]string{c.quotedSender}, own...))
 }
 
 // refuse replies once with RefusalText, quoting the call, unless the group was
