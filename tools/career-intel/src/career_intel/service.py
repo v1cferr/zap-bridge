@@ -435,13 +435,13 @@ class App:
     def extract(self, job_id: int, payload: Any) -> tuple[dict, Any]:
         now = self.now()
         with db.tx(self.conn):
-            result = extract.apply(self.conn, job_id, payload, now)
+            result, echo = extract.apply(self.conn, job_id, payload, now)
             db.log_event(
                 self.conn, now, "extracted",
                 f"job {job_id}: {len(result['accepted'])} accepted, "
                 f"{len(result['rejected'])} rejected",
             )  # fmt: skip
-        return {"ok": True, **result}, None
+        return {"ok": True, **result}, echo or None
 
     def sync_profile(self) -> tuple[dict, Any]:
         now = self.now()

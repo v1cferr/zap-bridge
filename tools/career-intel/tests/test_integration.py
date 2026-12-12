@@ -328,16 +328,16 @@ class BoardsAndTrends(AppCase):
         _, first, _ = self.run_cli("resolve", GH_URL, "--no-text")
         self.run_cli("extract", str(first["job_id"]), stdin=json.dumps({"requirements": [
             {"kind": "technology", "skill": "rag", "quote": "retrieval-augmented generation"},
-            {"kind": "required", "skill": "ai-agents", "quote": "Build production agents"},
+            {"kind": "required", "skill": "agents", "quote": "Build production agents"},
         ]}))  # fmt: skip
         code, trends, untrusted = self.run_cli("trends", "--months", "36")
         self.assertEqual(code, 0)
         self.assertEqual(trends["totals"],
                          {"postings": 4, "with_extraction": 1, "with_published_salary": 2})  # fmt: skip
         self.assertEqual({s["skill"]: s["postings"] for s in trends["skill_demand"]},
-                         {"ai-agents": 1, "rag": 1})  # fmt: skip
+                         {"agents": 1, "rag": 1})  # fmt: skip
         self.assertEqual(trends["demanded_skills_weak_or_absent_in_profile"],
-                         [{"skill": "ai-agents", "postings": 1, "profile_level": "unknown"}])  # fmt: skip
+                         [{"skill": "agents", "postings": 1, "profile_level": "unknown"}])  # fmt: skip
         self.assertEqual({r["currency"] for r in trends["published_salaries"]}, {"CAD"})
         self.assertTrue(
             any(r["role"] == "ai-systems-engineering" for r in trends["roles_by_month"])
