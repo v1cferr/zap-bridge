@@ -512,6 +512,131 @@ class SecondReviewQuotes(AppCase):
         )
 
 
+NEGATED_POSTING = """About the job
+No remote work is offered.
+This is not a contract role.
+Please note: this is not a hybrid position, the team meets every day.
+No relocation to Lisbon is offered.
+We do not have an office in Berlin.
+Home office is not available here.
+We don\u2019t offer part-time or temporary positions.
+We are not hiring a Senior Backend Engineer this quarter.
+This is not an internship.
+The job is in-person rather than fully remote.
+A vaga não é remota.
+Sem trabalho remoto.
+Trabalho híbrido não é oferecido.
+Não é uma vaga PJ.
+Não é uma vaga de estágio.
+Não buscamos uma pessoa sênior.
+Não temos escritório em Curitiba.
+"""
+
+AFFIRMED_POSTING = """About the job
+This is not a hybrid position, it is a remote role.
+No visa sponsorship, full-time position.
+No relocation required. The team is based in Lisbon.
+Not only is this a senior-level role, it also pays well.
+Apply no later than Friday for this 6-month contract position.
+Trabalho no modelo híbrido, sem necessidade de viagens.
+Residentes no Brasil.
+Não aceitamos PJ. Regime: CLT.
+We are hiring a Senior Data Engineer, no agencies please.
+"""
+
+
+class NegatedQuotes(AppCase):
+    """A value the posting denies is not a value it states, in English or in Portuguese."""
+
+    def ingest(self, description: str, title: str = "Backend Engineer") -> str:
+        _, trusted, _ = self.run_cli(
+            "ingest-text", "--company", "Globex", "--title", title, stdin=description
+        )
+        return str(trusted["job_id"])
+
+    def reason(self, job: str, name: str, value: str, quote: str) -> str | None:
+        item = {"value": value, "quote": quote}
+        _, result, _ = self.run_cli("extract", job, stdin=json.dumps({"fields": {name: item}}))
+        return result["rejected"][0]["reason"] if result["rejected"] else None
+
+    def test_a_negated_value_is_refused(self) -> None:
+        job = self.ingest(NEGATED_POSTING)
+        cases = [
+            ("work_mode", "remote", "No remote work is offered"),
+            ("employment_type", "contract", "This is not a contract role"),
+            ("employment_type", "contract", "not a contract role"),
+            ("work_mode", "hybrid", "this is not a hybrid position"),
+            ("location", "Lisbon", "No relocation to Lisbon"),
+            ("location", "Berlin", "We do not have an office in Berlin"),
+            ("work_mode", "remote", "Home office is not available"),
+            ("employment_type", "part_time", "We don\u2019t offer part-time"),
+            ("employment_type", "temporary", "part-time or temporary positions"),
+            ("seniority", "senior", "We are not hiring a Senior Backend Engineer"),
+            ("employment_type", "internship", "This is not an internship"),
+            ("work_mode", "remote", "in-person rather than fully remote"),
+            ("work_mode", "remote", "A vaga não é remota"),
+            ("work_mode", "remote", "Sem trabalho remoto"),
+            ("work_mode", "hybrid", "Trabalho híbrido não é oferecido"),
+            ("employment_type", "contract", "Não é uma vaga PJ"),
+            ("employment_type", "internship", "Não é uma vaga de estágio"),
+            ("seniority", "senior", "Não buscamos uma pessoa sênior"),
+            ("location", "Curitiba", "Não temos escritório em Curitiba"),
+        ]
+        for name, value, quote in cases:
+            self.assertEqual(self.reason(job, name, value, quote), "value_negated", quote)
+        row = self.app.conn.execute(
+            "SELECT work_mode, seniority, employment_type, location FROM jobs"
+        ).fetchone()
+        self.assertEqual(tuple(row), (None, None, None, None))
+
+    def test_a_quote_cannot_leave_the_negation_out(self) -> None:
+        # The cue is read in the sentence of the posting, so a narrower quote changes nothing.
+        job = self.ingest(NEGATED_POSTING)
+        cases = [
+            ("work_mode", "remote", "remote work"),
+            ("employment_type", "contract", "contract role"),
+            ("work_mode", "hybrid", "hybrid position"),
+            ("location", "Lisbon", "relocation to Lisbon"),
+            ("location", "Berlin", "office in Berlin"),
+            ("seniority", "senior", "hiring a Senior Backend Engineer"),
+            ("employment_type", "internship", "internship"),
+            ("work_mode", "remote", "fully remote"),
+            ("work_mode", "remote", "trabalho remoto"),
+            ("work_mode", "hybrid", "Trabalho híbrido"),
+            ("employment_type", "contract", "vaga PJ"),
+            ("employment_type", "internship", "estágio"),
+            ("location", "Curitiba", "escritório em Curitiba"),
+        ]
+        for name, value, quote in cases:
+            self.assertEqual(self.reason(job, name, value, quote), "value_negated", quote)
+
+    def test_a_negation_about_something_else_refuses_nothing(self) -> None:
+        job = self.ingest(AFFIRMED_POSTING)
+        cases = [
+            ("work_mode", "remote", "it is a remote role"),
+            ("work_mode", "remote", "This is not a hybrid position, it is a remote role"),
+            ("employment_type", "full_time", "full-time position"),
+            ("location", "Lisbon", "The team is based in Lisbon"),
+            ("seniority", "senior", "this a senior-level role"),
+            ("employment_type", "contract", "this 6-month contract position"),
+            ("work_mode", "hybrid", "Trabalho no modelo híbrido"),
+            ("location", "Brasil", "Residentes no Brasil"),
+            ("employment_type", "full_time", "Regime: CLT"),
+            ("seniority", "senior", "We are hiring a Senior Data Engineer"),
+        ]
+        for name, value, quote in cases:
+            self.assertIsNone(self.reason(job, name, value, quote), quote)
+
+    def test_a_title_that_negates_the_value(self) -> None:
+        for title, name, value in [
+            ("Backend Engineer (Not Remote)", "work_mode", "remote"),
+            ("Backend Engineer - Non-Remote", "work_mode", "remote"),
+            ("Data Engineer, not a contract role", "employment_type", "contract"),
+        ]:
+            job = self.ingest(AFFIRMED_POSTING, title)
+            self.assertEqual(self.reason(job, name, value, title), "value_negated", title)
+
+
 class ProfileAndMatch(ExtractCase):
     def sync(self) -> dict:
         code, trusted, _ = self.run_cli("sync-profile")
