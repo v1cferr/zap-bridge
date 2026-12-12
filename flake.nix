@@ -15,7 +15,14 @@
     {
       packages = forAllSystems (pkgs: {
         zap-bridge = pkgs.callPackage ./nix/package.nix { };
+        # Career Intelligence CLI the bot's career-intel skill calls. Not a service.
+        career-intel = pkgs.callPackage ./nix/career-intel.nix { };
         default = self.packages.${pkgs.stdenv.hostPlatform.system}.zap-bridge;
+      });
+
+      # `nix flake check` builds the package, which runs its lint and test suite.
+      checks = forAllSystems (pkgs: {
+        inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) career-intel;
       });
 
       devShells = forAllSystems (pkgs: {
@@ -24,6 +31,8 @@
             pkgs.go
             pkgs.gopls
             pkgs.markdownlint-cli2
+            (pkgs.python3.withPackages (ps: [ ps.pyyaml ]))
+            pkgs.ruff
           ];
           env.CGO_ENABLED = "0";
         };

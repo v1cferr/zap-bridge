@@ -9,3 +9,8 @@ config.toml
 *.db-shm
 *.db-wal
 .env
+
+# Python (tools/career-intel)
+__pycache__/
+.ruff_cache/
+*.egg-info/

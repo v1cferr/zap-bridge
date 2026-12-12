@@ -1,0 +1,371 @@
+{
+ "jobs": [
+  {
+   "id": "6feace09-9785-4f66-92e7-a310dd513cb0",
+   "title": "AI Engineer - Cybersecurity",
+   "department": "Modeling",
+   "team": "Sovereign AI ",
+   "employmentType": "FullTime",
+   "location": "Prague",
+   "shouldDisplayCompensationOnJobPostings": false,
+   "secondaryLocations": [],
+   "publishedAt": "2026-11-27T17:07:44.842+00:00",
+   "isListed": true,
+   "isRemote": null,
+   "workplaceType": null,
+   "address": {
+    "postalAddress": {
+     "addressRegion": "Prague",
+     "addressCountry": "Czech Republic",
+     "addressLocality": "Prague"
+    }
+   },
+   "jobUrl": "https://jobs.ashbyhq.com/cohere/6feace09-9785-4f66-92e7-a310dd513cb0",
+   "applyUrl": "https://jobs.ashbyhq.com/cohere/6feace09-9785-4f66-92e7-a310dd513cb0/application",
+   "descriptionHtml": "<h2><strong>Who are we?</strong></h2><p style=\"min-height:1.5em\">Cohere is the leading security-first enterprise AI company.  We build cutting-edge foundation AI models and end-to-end products that are designed to solve real-world business problems.</p><p style=\"min-height:1.5em\">We’re training and deploying frontier models for enterprises who are building AI systems. We believe that our work is instrumental to the widespread adoption of AI and we are looking for folks that want to be part of that.</p><p style=\"min-height:1.5em\">We obsess over what we build. Each one of us is responsible for contributing to increasing the capabilities of our models and the value they drive for our customers. Cohere is a team of researchers, engineers, designers, and more, who are all passionate about their craft.</p><p style=\"min-height:1.5em\">We are a global technology company headquartered in Toronto with key offices in London, New York City, San Francisco, Montreal, Paris, Berlin and Seoul. Join us!</p><p style=\"min-height:1.5em\"></p><p style=\"min-height:1.5em\"><strong>About the Engine team</strong><br />The engine is the production system that runs our detection on customer code. It has a roadmap and reliability requirements. The roadmap states outcomes. For the problems you own, you decide the design, you notice what it missed, and you change it when the evidence says it is wrong. We expect you to find broken or missing things and fix them without being asked.</p><p style=\"min-height:1.5em\"></p><p style=\"min-height:1.5em\"><strong>What we’re looking for</strong></p><p style=\"min-height:1.5em\">You may notice that we are looking for a combination of cybersecurity, software engineering and AI knowledge and skills. A very strong candidate is exceptional in all three, but we will also consider candidates who are strong in two and able to grow quickly in the third.</p><p style=\"min-height:1.5em\"></p><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">2+ years of experience building large-scale applications in Python (or similar high-level language)</p></li><li><p style=\"min-height:1.5em\">Experience with AI product engineering (prompting, tools, harnesses, workflows, …) and evals (datasets, scoring, basic statistics)</p></li><li><p style=\"min-height:1.5em\">Intuitive understanding of large language models’ inner workings</p></li><li><p style=\"min-height:1.5em\">Familiarity with cloud platforms (AWS preferred), containerized environments (Docker, Kubernetes), databases (SQL), durable execution systems (e.g. Temporal, Inngress) and observability (e.g. OpenTelemetry, Prometheus, Grafana)</p></li><li><p style=\"min-height:1.5em\">Background in cybersecurity (CTFs, bug bounties, application security, cryptography, …)</p></li><li><p style=\"min-height:1.5em\">High sense of ownership - you care for the end result and like to deliver end-to-end solutions.</p></li></ul><p style=\"min-height:1.5em\"></p><p style=\"min-height:1.5em\"><strong>What you’ll do</strong></p><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">Deliver high-signal security findings to customers through an autonomous code scanning system</p></li><li><p style=\"min-height:1.5em\">Improve the detection pipeline on various metrics, including defining new ones, and make use of benchmarking and hill-climbing techniques</p></li><li><p style=\"min-height:1.5em\">Maintain robustness and stability while scanning large (or enormous!) repositories</p></li><li><p style=\"min-height:1.5em\">Spot blindspots, teach the system to find novel vulnerabilities, and push the frontier of what AI-native detection can achieve</p></li><li><p style=\"min-height:1.5em\">Push deployment to real customers, get feedback and optimize the system end-to-end (including but not limited to the visual presentation of findings)</p></li><li><p style=\"min-height:1.5em\">Participate in AI-age software engineering practice. Agents write most of our code. You stay accountable for what ships and for whether the codebase is still maintainable in a year. The limiting factor is human attention: specifying work, reviewing it, and verifying it. We treat that as an engineering problem and build to remove it.</p></li></ul><p style=\"min-height:1.5em\"></p><h2><strong>Full-Time Employees at Cohere enjoy these Perks:</strong></h2><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">A weekly lunch stipend of $75/£75 or equivalent in your local currency for lunch.</p></li><li><p style=\"min-height:1.5em\">Full health and dental benefits, including a separate budget for mental health.</p></li><li><p style=\"min-height:1.5em\">RRSP matching, 401K, Pension Scheme.</p></li><li><p style=\"min-height:1.5em\">100% Parental Leave top-up for up to 6 months, for either parent.</p></li><li><p style=\"min-height:1.5em\">Annual enrichment benefits:</p><p style=\"min-height:1.5em\">Arts &amp; culture, fitness/wellness, quality time, and a workspace improvement credit.</p><p style=\"min-height:1.5em\">Education &amp; learning stipend for conferences, courses, and coaching.</p></li></ul><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">6 weeks of paid vacation (30 working days!)</p></li><li><p style=\"min-height:1.5em\">Budget for traveling to other offices if you are remote, plus an annual company offsite.</p></li></ul><p style=\"min-height:1.5em\"></p><h2><strong>How and Where We Work:</strong></h2><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">Cohere is remote-friendly, but we also have offices in Toronto, London, New York City, San Francisco, Montreal, Paris, Berlin and Seoul with more opening soon.</p></li><li><p style=\"min-height:1.5em\">For those in the office: a daily lunch program, plenty of snacks, and regular community and social events.</p></li><li><p style=\"min-height:1.5em\">For those not near an office: a co-working benefit so you can work alongside others in your city.</p></li><li><p style=\"min-height:1.5em\">Everyone receives a $500 home office stipend to set up your workspace properly.</p><p style=\"min-height:1.5em\"></p></li></ul><p style=\"min-height:1.5em\">If any of the above doesn’t line up exactly with your experience, we still encourage you to apply. </p><p style=\"min-height:1.5em\"><br />We strive to create an inclusive work environment for all; we welcome applicants from all backgrounds and are committed to providing equal opportunities. Should you require any accommodations during the recruitment process, please submit an<a target=\"_blank\" rel=\"noopener noreferrer nofollow\" href=\"https://docs.google.com/forms/d/12a6IrLdF3kI2nonKSr4tiFuz18rLQbaeYV-JM9L4o9Q/edit\"> Accommodations Request Form</a>, and we will work together to meet your needs.</p><p style=\"min-height:1.5em\"></p><p style=\"min-height:1.5em\">We may use AI-enabled tools to screen and assess applicants against the criteria for this position. This helps our recruiters identify potentially qualified candidates, but it doesn't limit the applications our recruiters may review or consider.</p><p style=\"min-height:1.5em\"></p><p style=\"min-height:1.5em\"><em>Beware of Scams: Cohere will never ask for payment or third-party services (e.g., CV writing) as part of our hiring process. All legitimate roles are listed on the Cohere careers page and LinkedIn only, with all communications from Cohere employees coming from an @cohere.com or @cw.cohere email alias. If jobs are viewed on other sites then please verify these through our </em><a target=\"_blank\" rel=\"noopener noreferrer\" href=\"https://cohere.com/careers\"><em>official careers</em></a><em> page.</em></p>",
+   "descriptionPlain": "WHO ARE WE?\n\nCohere is the leading security-first enterprise AI company.  We build cutting-edge foundation AI models and end-to-end products that are designed to solve real-world business problems.\n\nWe’re training and deploying frontier models for enterprises who are building AI systems. We believe that our work is instrumental to the widespread adoption of AI and we are looking for folks that want to be part of that.\n\nWe obsess over what we build. Each one of us is responsible for contributing to increasing the capabilities of our models and the value they drive for our customers. Cohere is a team of researchers, engineers, designers, and more, who are all passionate about their craft.\n\nWe are a global technology company headquartered in Toronto with key offices in London, New York City, San Francisco, Montreal, Paris, Berlin and Seoul. Join us!\n\n\n\nAbout the Engine team\nThe engine is the production system that runs our detection on customer code. It has a roadmap and reliability requirements. The roadmap states outcomes. For the problems you own, you decide the design, you notice what it missed, and you change it when the evidence says it is wrong. We expect you to find broken or missing things and fix them without being asked.\n\n\n\nWhat we’re looking for\n\nYou may notice that we are looking for a combination of cybersecurity, software engineering and AI knowledge and skills. A very strong candidate is exceptional in all three, but we will also consider candidates who are strong in two and able to grow quickly in the third.\n\n\n\n - 2+ years of experience building large-scale applications in Python (or similar high-level language)\n\n - Experience with AI product engineering (prompting, tools, harnesses, workflows, …) and evals (datasets, scoring, basic statistics)\n\n - Intuitive understanding of large language models’ inner workings\n\n - Familiarity with cloud platforms (AWS preferred), containerized environments (Docker, Kubernetes), databases (SQL), durable execution systems (e.g. Temporal, Inngress) and observability (e.g. OpenTelemetry, Prometheus, Grafana)\n\n - Background in cybersecurity (CTFs, bug bounties, application security, cryptography, …)\n\n - High sense of ownership - you care for the end result and like to deliver end-to-end solutions.\n\n\n\nWhat you’ll do\n\n - Deliver high-signal security findings to customers through an autonomous code scanning system\n\n - Improve the detection pipeline on various metrics, including defining new ones, and make use of benchmarking and hill-climbing techniques\n\n - Maintain robustness and stability while scanning large (or enormous!) repositories\n\n - Spot blindspots, teach the system to find novel vulnerabilities, and push the frontier of what AI-native detection can achieve\n\n - Push deployment to real customers, get feedback and optimize the system end-to-end (including but not limited to the visual presentation of findings)\n\n - Participate in AI-age software engineering practice. Agents write most of our code. You stay accountable for what ships and for whether the codebase is still maintainable in a year. The limiting factor is human attention: specifying work, reviewing it, and verifying it. We treat that as an engineering problem and build to remove it.\n\n\n\n\nFULL-TIME EMPLOYEES AT COHERE ENJOY THESE PERKS:\n\n - A weekly lunch stipend of $75/£75 or equivalent in your local currency for lunch.\n\n - Full health and dental benefits, including a separate budget for mental health.\n\n - RRSP matching, 401K, Pension Scheme.\n\n - 100% Parental Leave top-up for up to 6 months, for either parent.\n\n - Annual enrichment benefits:\n   \n   Arts & culture, fitness/wellness, quality time, and a workspace improvement credit.\n   \n   Education & learning stipend for conferences, courses, and coaching.\n\n - 6 weeks of paid vacation (30 working days!)\n\n - Budget for traveling to other offices if you are remote, plus an annual company offsite.\n\n\n\n\nHOW AND WHERE WE WORK:\n\n - Cohere is remote-friendly, but we also have offices in Toronto, London, New York City, San Francisco, Montreal, Paris, Berlin and Seoul with more opening soon.\n\n - For those in the office: a daily lunch program, plenty of snacks, and regular community and social events.\n\n - For those not near an office: a co-working benefit so you can work alongside others in your city.\n\n - Everyone receives a $500 home office stipend to set up your workspace properly.\n   \n   \n\nIf any of the above doesn’t line up exactly with your experience, we still encourage you to apply. \n\n\nWe strive to create an inclusive work environment for all; we welcome applicants from all backgrounds and are committed to providing equal opportunities. Should you require any accommodations during the recruitment process, please submit an Accommodations Request Form https://docs.google.com/forms/d/12a6IrLdF3kI2nonKSr4tiFuz18rLQbaeYV-JM9L4o9Q/edit, and we will work together to meet your needs.\n\n\n\nWe may use AI-enabled tools to screen and assess applicants against the criteria for this position. This helps our recruiters identify potentially qualified candidates, but it doesn't limit the applications our recruiters may review or consider.\n\n\n\nBeware of Scams: Cohere will never ask for payment or third-party services (e.g., CV writing) as part of our hiring process. All legitimate roles are listed on the Cohere careers page and LinkedIn only, with all communications from Cohere employees coming from an @cohere.com or @cw.cohere email alias. If jobs are viewed on other sites then please verify these through our official careers https://cohere.com/careers page.",
+   "compensation": {
+    "compensationTierSummary": null,
+    "scrapeableCompensationSalarySummary": null,
+    "compensationTiers": [],
+    "summaryComponents": []
+   }
+  },
+  {
+   "id": "3136a5a5-06fd-4c82-8b72-a43467e6b128",
+   "title": "Member of Technical Staff, Modeling",
+   "department": "Modeling",
+   "team": "Modeling",
+   "employmentType": "FullTime",
+   "location": "London",
+   "shouldDisplayCompensationOnJobPostings": true,
+   "secondaryLocations": [
+    {
+     "location": "San Francisco",
+     "address": {
+      "postalAddress": {
+       "addressRegion": "California",
+       "addressCountry": "United States",
+       "addressLocality": "San Francisco"
+      }
+     }
+    },
+    {
+     "location": "New York",
+     "address": {
+      "postalAddress": {
+       "addressRegion": "New York",
+       "addressCountry": "United States",
+       "addressLocality": "New York"
+      }
+     }
+    },
+    {
+     "location": "Paris",
+     "address": {
+      "postalAddress": {
+       "addressCountry": "France",
+       "addressLocality": "Paris"
+      }
+     }
+    },
+    {
+     "location": "Toronto",
+     "address": {
+      "postalAddress": {
+       "addressRegion": "Ontario",
+       "addressCountry": "Canada",
+       "addressLocality": "Toronto"
+      }
+     }
+    },
+    {
+     "location": "Montreal",
+     "address": {
+      "postalAddress": {
+       "addressRegion": "Quebec ",
+       "addressCountry": "Canada",
+       "addressLocality": "Montreal"
+      }
+     }
+    }
+   ],
+   "publishedAt": "2024-11-01T16:06:43.318+00:00",
+   "isListed": true,
+   "isRemote": true,
+   "workplaceType": "Remote",
+   "address": {
+    "postalAddress": {
+     "addressRegion": "London",
+     "addressCountry": "United Kingdom",
+     "addressLocality": "London"
+    }
+   },
+   "jobUrl": "https://jobs.ashbyhq.com/cohere/3136a5a5-06fd-4c82-8b72-a43467e6b128",
+   "applyUrl": "https://jobs.ashbyhq.com/cohere/3136a5a5-06fd-4c82-8b72-a43467e6b128/application",
+   "descriptionHtml": "<h2><strong>Who are we?</strong></h2><p style=\"min-height:1.5em\">Cohere is the leading security-first enterprise AI company.  We build cutting-edge foundation AI models and end-to-end products that are designed to solve real-world business problems.</p><p style=\"min-height:1.5em\">We’re training and deploying frontier models for enterprises who are building AI systems. We believe that our work is instrumental to the widespread adoption of AI and we are looking for folks that want to be part of that.</p><p style=\"min-height:1.5em\">We obsess over what we build. Each one of us is responsible for contributing to increasing the capabilities of our models and the value they drive for our customers. Cohere is a team of researchers, engineers, designers, and more, who are all passionate about their craft.</p><p style=\"min-height:1.5em\">We are a global technology company headquartered in Toronto with key offices in London, New York City, San Francisco, Montreal, Paris, Berlin and Seoul. Join us!</p><p style=\"min-height:1.5em\"><br /><strong>Please note that this is not a live role. We are grateful for your enthusiasm and interest in Cohere and encourage you to submit your resume for future consideration. Should a suitable position become available, we will review your application and reach out to discuss potential opportunities.</strong><br /><br /><strong>Role Overview:</strong></p><p style=\"min-height:1.5em\">Design and implement novel research ideas, ship state of the art models to production, and maintain deep connections to academia. We have one of the highest ratio of compute to engineers in the world. We do not delineate strongly between engineering and research. Everyone will contribute to writing production code and conducting research depending on individual interest and organizational needs. We have all the compute, data, and talent available for you to do your best work.</p><p style=\"min-height:1.5em\"><em>Please Note: We have offices in Toronto, London, Paris, San Francisco and New York but also embrace being remote-friendly! There are no restrictions on where you can be located for this role.</em></p><p style=\"min-height:1.5em\"></p><p style=\"min-height:1.5em\"><br /><strong>Key responsibilities:</strong></p><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">Design, build and scale AI systems for serving our users.</p></li><li><p style=\"min-height:1.5em\">Research, implement, and experiment with ideas on our supercompute and data infrastructure.</p></li><li><p style=\"min-height:1.5em\">Learn from and work with the best researchers in the field.</p></li></ul><p style=\"min-height:1.5em\"></p><p style=\"min-height:1.5em\"><strong>Qualifications:</strong></p><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">Extremely strong software engineering skills.</p></li><li><p style=\"min-height:1.5em\">Proficiency in Python and related ML frameworks such as Tensorflow, TF-Serving, JAX, and XLA/MLIR.</p></li><li><p style=\"min-height:1.5em\">Experience writing kernels for GPUs using CUDA.</p></li><li><p style=\"min-height:1.5em\">Experience using large-scale distributed training strategies.</p></li><li><p style=\"min-height:1.5em\">Familiarity with autoregressive sequence models, such as Transformers.</p></li><li><p style=\"min-height:1.5em\"><em>Bonus</em>: paper at top-tier venues (such as NeurIPS, ICML, ICLR, AIStats, MLSys, JMLR, AAAI, Nature, COLING, ACL, EMNLP).</p></li></ul><p style=\"min-height:1.5em\"><em>* This is neither an exhaustive nor necessary set of attributes. Even if none of these apply to you, but you believe you will contribute to Cohere, please reach out. We have a wide variety of backgrounds at Cohere.</em><br /></p><p style=\"min-height:1.5em\"><br /><strong>Working Location:</strong><br />This role can be based remotely or from one of our office locations listed on the job description - there is no minimum in-office qualification requirement. We care most about hiring exceptional people regardless of locations, though please check the location listed on the posting for guidance around the core time zone or working hours alignment expected for the role.</p><p style=\"min-height:1.5em\"></p><h2><strong>Full-Time Employees at Cohere enjoy these Perks:</strong></h2><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">A weekly lunch stipend of $75/£75 or equivalent in your local currency for lunch.</p></li><li><p style=\"min-height:1.5em\">Full health and dental benefits, including a separate budget for mental health.</p></li><li><p style=\"min-height:1.5em\">RRSP matching, 401K, Pension Scheme.</p></li><li><p style=\"min-height:1.5em\">100% Parental Leave top-up for up to 6 months, for either parent.</p></li><li><p style=\"min-height:1.5em\">Annual enrichment benefits:</p><p style=\"min-height:1.5em\">Arts &amp; culture, fitness/wellness, quality time, and a workspace improvement credit.</p><p style=\"min-height:1.5em\">Education &amp; learning stipend for conferences, courses, and coaching.</p></li></ul><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">6 weeks of paid vacation (30 working days!)</p></li><li><p style=\"min-height:1.5em\">Budget for traveling to other offices if you are remote, plus an annual company offsite.</p></li></ul><p style=\"min-height:1.5em\"></p><h2><strong>How and Where We Work:</strong></h2><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">Cohere is remote-friendly, but we also have offices in Toronto, London, New York City, San Francisco, Montreal, Paris, Berlin and Seoul with more opening soon.</p></li><li><p style=\"min-height:1.5em\">For those in the office: a daily lunch program, plenty of snacks, and regular community and social events.</p></li><li><p style=\"min-height:1.5em\">For those not near an office: a co-working benefit so you can work alongside others in your city.</p></li><li><p style=\"min-height:1.5em\">Everyone receives a $500 home office stipend to set up your workspace properly.</p><p style=\"min-height:1.5em\"></p></li></ul><p style=\"min-height:1.5em\">If any of the above doesn’t line up exactly with your experience, we still encourage you to apply. </p><p style=\"min-height:1.5em\"><br />We strive to create an inclusive work environment for all; we welcome applicants from all backgrounds and are committed to providing equal opportunities. Should you require any accommodations during the recruitment process, please submit an<a target=\"_blank\" rel=\"noopener noreferrer nofollow\" href=\"https://docs.google.com/forms/d/12a6IrLdF3kI2nonKSr4tiFuz18rLQbaeYV-JM9L4o9Q/edit\"> Accommodations Request Form</a>, and we will work together to meet your needs.</p><p style=\"min-height:1.5em\"></p><p style=\"min-height:1.5em\">We may use AI-enabled tools to screen and assess applicants against the criteria for this position. This helps our recruiters identify potentially qualified candidates, but it doesn't limit the applications our recruiters may review or consider.</p><p style=\"min-height:1.5em\"></p><p style=\"min-height:1.5em\"><em>Beware of Scams: Cohere will never ask for payment or third-party services (e.g., CV writing) as part of our hiring process. All legitimate roles are listed on the Cohere careers page and LinkedIn only, with all communications from Cohere employees coming from an @cohere.com or @cw.cohere email alias. If jobs are viewed on other sites then please verify these through our </em><a target=\"_blank\" rel=\"noopener noreferrer\" href=\"https://cohere.com/careers\"><em>official careers</em></a><em> page.</em></p>",
+   "descriptionPlain": "WHO ARE WE?\n\nCohere is the leading security-first enterprise AI company.  We build cutting-edge foundation AI models and end-to-end products that are designed to solve real-world business problems.\n\nWe’re training and deploying frontier models for enterprises who are building AI systems. We believe that our work is instrumental to the widespread adoption of AI and we are looking for folks that want to be part of that.\n\nWe obsess over what we build. Each one of us is responsible for contributing to increasing the capabilities of our models and the value they drive for our customers. Cohere is a team of researchers, engineers, designers, and more, who are all passionate about their craft.\n\nWe are a global technology company headquartered in Toronto with key offices in London, New York City, San Francisco, Montreal, Paris, Berlin and Seoul. Join us!\n\n\nPlease note that this is not a live role. We are grateful for your enthusiasm and interest in Cohere and encourage you to submit your resume for future consideration. Should a suitable position become available, we will review your application and reach out to discuss potential opportunities.\n\nRole Overview:\n\nDesign and implement novel research ideas, ship state of the art models to production, and maintain deep connections to academia. We have one of the highest ratio of compute to engineers in the world. We do not delineate strongly between engineering and research. Everyone will contribute to writing production code and conducting research depending on individual interest and organizational needs. We have all the compute, data, and talent available for you to do your best work.\n\nPlease Note: We have offices in Toronto, London, Paris, San Francisco and New York but also embrace being remote-friendly! There are no restrictions on where you can be located for this role.\n\n\n\n\nKey responsibilities:\n\n - Design, build and scale AI systems for serving our users.\n\n - Research, implement, and experiment with ideas on our supercompute and data infrastructure.\n\n - Learn from and work with the best researchers in the field.\n\n\n\nQualifications:\n\n - Extremely strong software engineering skills.\n\n - Proficiency in Python and related ML frameworks such as Tensorflow, TF-Serving, JAX, and XLA/MLIR.\n\n - Experience writing kernels for GPUs using CUDA.\n\n - Experience using large-scale distributed training strategies.\n\n - Familiarity with autoregressive sequence models, such as Transformers.\n\n - Bonus: paper at top-tier venues (such as NeurIPS, ICML, ICLR, AIStats, MLSys, JMLR, AAAI, Nature, COLING, ACL, EMNLP).\n\n* This is neither an exhaustive nor necessary set of attributes. Even if none of these apply to you, but you believe you will contribute to Cohere, please reach out. We have a wide variety of backgrounds at Cohere.\n\n\n\nWorking Location:\nThis role can be based remotely or from one of our office locations listed on the job description - there is no minimum in-office qualification requirement. We care most about hiring exceptional people regardless of locations, though please check the location listed on the posting for guidance around the core time zone or working hours alignment expected for the role.\n\n\n\n\nFULL-TIME EMPLOYEES AT COHERE ENJOY THESE PERKS:\n\n - A weekly lunch stipend of $75/£75 or equivalent in your local currency for lunch.\n\n - Full health and dental benefits, including a separate budget for mental health.\n\n - RRSP matching, 401K, Pension Scheme.\n\n - 100% Parental Leave top-up for up to 6 months, for either parent.\n\n - Annual enrichment benefits:\n   \n   Arts & culture, fitness/wellness, quality time, and a workspace improvement credit.\n   \n   Education & learning stipend for conferences, courses, and coaching.\n\n - 6 weeks of paid vacation (30 working days!)\n\n - Budget for traveling to other offices if you are remote, plus an annual company offsite.\n\n\n\n\nHOW AND WHERE WE WORK:\n\n - Cohere is remote-friendly, but we also have offices in Toronto, London, New York City, San Francisco, Montreal, Paris, Berlin and Seoul with more opening soon.\n\n - For those in the office: a daily lunch program, plenty of snacks, and regular community and social events.\n\n - For those not near an office: a co-working benefit so you can work alongside others in your city.\n\n - Everyone receives a $500 home office stipend to set up your workspace properly.\n   \n   \n\nIf any of the above doesn’t line up exactly with your experience, we still encourage you to apply. \n\n\nWe strive to create an inclusive work environment for all; we welcome applicants from all backgrounds and are committed to providing equal opportunities. Should you require any accommodations during the recruitment process, please submit an Accommodations Request Form https://docs.google.com/forms/d/12a6IrLdF3kI2nonKSr4tiFuz18rLQbaeYV-JM9L4o9Q/edit, and we will work together to meet your needs.\n\n\n\nWe may use AI-enabled tools to screen and assess applicants against the criteria for this position. This helps our recruiters identify potentially qualified candidates, but it doesn't limit the applications our recruiters may review or consider.\n\n\n\nBeware of Scams: Cohere will never ask for payment or third-party services (e.g., CV writing) as part of our hiring process. All legitimate roles are listed on the Cohere careers page and LinkedIn only, with all communications from Cohere employees coming from an @cohere.com or @cw.cohere email alias. If jobs are viewed on other sites then please verify these through our official careers https://cohere.com/careers page.",
+   "compensation": {
+    "compensationTierSummary": "CA$250K – CA$535K • Offers Equity • Multiple Ranges",
+    "scrapeableCompensationSalarySummary": "CA$250K - CA$535K",
+    "compensationTiers": [
+     {
+      "id": "8a3cbd03-b280-43f3-ae5e-317d4dff2771",
+      "tierSummary": "Base Salary CA$295K – CA$535K • Offers Equity",
+      "title": "Canada - Toronto (GTA), Montreal",
+      "additionalInformation": null,
+      "components": [
+       {
+        "id": "e1664463-befc-483f-8d27-5a383f3175b2",
+        "summary": "Base Salary CA$295K – CA$535K",
+        "compensationType": "Salary",
+        "interval": "1 YEAR",
+        "currencyCode": "CAD",
+        "minValue": 295000,
+        "maxValue": 535000
+       },
+       {
+        "id": "f08feab7-c112-473f-a11a-ef2b3c9214d7",
+        "summary": "Offers Equity",
+        "compensationType": "EquityPercentage",
+        "interval": "NONE",
+        "currencyCode": null,
+        "minValue": null,
+        "maxValue": null
+       }
+      ]
+     },
+     {
+      "id": "12fc2a9a-c6c6-4972-af59-7eecc4e03bb4",
+      "tierSummary": "Base Salary CA$250K – CA$460K • Offers Equity",
+      "title": "Canada",
+      "additionalInformation": null,
+      "components": [
+       {
+        "id": "6282ad0a-09f8-4c4c-b31f-96b2b6f8d6c4",
+        "summary": "Offers Equity",
+        "compensationType": "EquityPercentage",
+        "interval": "NONE",
+        "currencyCode": null,
+        "minValue": null,
+        "maxValue": null
+       },
+       {
+        "id": "9c45a31a-cf8f-400f-a570-02a16ee4e44c",
+        "summary": "Base Salary CA$250K – CA$460K",
+        "compensationType": "Salary",
+        "interval": "1 YEAR",
+        "currencyCode": "CAD",
+        "minValue": 250000,
+        "maxValue": 460000
+       }
+      ]
+     },
+     {
+      "id": "08500dad-ba3e-4d55-ba70-9e7ad6943e0c",
+      "tierSummary": "Base Salary $205K – $380K • Offers Equity",
+      "title": "USA - California, New York and Washington",
+      "additionalInformation": null,
+      "components": [
+       {
+        "id": "4029b7d3-1bc7-42c0-8a72-3498733e1c2c",
+        "summary": "Offers Equity",
+        "compensationType": "EquityPercentage",
+        "interval": "NONE",
+        "currencyCode": null,
+        "minValue": null,
+        "maxValue": null
+       },
+       {
+        "id": "78eb432f-5dbb-43c8-b031-08af0c9bbcd3",
+        "summary": "Base Salary $205K – $380K",
+        "compensationType": "Salary",
+        "interval": "1 YEAR",
+        "currencyCode": "USD",
+        "minValue": 205000,
+        "maxValue": 380000
+       }
+      ]
+     },
+     {
+      "id": "141e0f70-be43-4944-99e2-81ec56c84233",
+      "tierSummary": "Base Salary $175K – $325K • Offers Equity",
+      "title": "USA - All Other States",
+      "additionalInformation": null,
+      "components": [
+       {
+        "id": "588cf37c-fd74-470a-8fd8-59f1bc91a8f9",
+        "summary": "Base Salary $175K – $325K",
+        "compensationType": "Salary",
+        "interval": "1 YEAR",
+        "currencyCode": "USD",
+        "minValue": 175000,
+        "maxValue": 325000
+       },
+       {
+        "id": "72df3cc8-64c4-45b9-94b9-1660b62adb2b",
+        "summary": "Offers Equity",
+        "compensationType": "EquityPercentage",
+        "interval": "NONE",
+        "currencyCode": null,
+        "minValue": null,
+        "maxValue": null
+       }
+      ]
+     }
+    ],
+    "summaryComponents": [
+     {
+      "minValue": 250000,
+      "maxValue": 535000,
+      "currencyCode": "CAD",
+      "interval": "1 YEAR",
+      "compensationType": "Salary"
+     },
+     {
+      "compensationType": "EquityPercentage",
+      "minValue": null,
+      "maxValue": null,
+      "interval": "1 YEAR"
+     }
+    ]
+   }
+  },
+  {
+   "id": "1fa01a03-9253-4f62-8f10-0fe368b38cb9",
+   "title": "Forward Deployed Engineer, Agentic Platform",
+   "department": "Engineering & Infra",
+   "team": "Engineering",
+   "employmentType": "FullTime",
+   "location": "San Francisco",
+   "shouldDisplayCompensationOnJobPostings": true,
+   "secondaryLocations": [
+    {
+     "location": "United States",
+     "address": {
+      "postalAddress": {
+       "addressRegion": "California",
+       "addressCountry": "United States",
+       "addressLocality": "San Francisco"
+      }
+     }
+    }
+   ],
+   "publishedAt": "2026-12-11T17:01:52.500+00:00",
+   "isListed": true,
+   "isRemote": true,
+   "workplaceType": "Remote",
+   "address": {
+    "postalAddress": {
+     "addressRegion": "California",
+     "addressCountry": "United States",
+     "addressLocality": "San Francisco"
+    }
+   },
+   "jobUrl": "https://jobs.ashbyhq.com/cohere/1fa01a03-9253-4f62-8f10-0fe368b38cb9",
+   "applyUrl": "https://jobs.ashbyhq.com/cohere/1fa01a03-9253-4f62-8f10-0fe368b38cb9/application",
+   "descriptionHtml": "<h2><strong>Who are we?</strong></h2><p style=\"min-height:1.5em\">Cohere is the leading security-first enterprise AI company.  We build cutting-edge foundation AI models and end-to-end products that are designed to solve real-world business problems.</p><p style=\"min-height:1.5em\">We’re training and deploying frontier models for enterprises who are building AI systems. We believe that our work is instrumental to the widespread adoption of AI and we are looking for folks that want to be part of that.</p><p style=\"min-height:1.5em\">We obsess over what we build. Each one of us is responsible for contributing to increasing the capabilities of our models and the value they drive for our customers. Cohere is a team of researchers, engineers, designers, and more, who are all passionate about their craft.</p><p style=\"min-height:1.5em\">We are a global technology company headquartered in Toronto with key offices in London, New York City, San Francisco, Montreal, Paris, Berlin and Seoul. Join us!</p><h2><br />About North:</h2><p style=\"min-height:1.5em\"><a target=\"_blank\" rel=\"noopener noreferrer nofollow\" href=\"https://cohere.com/north\"><u>North</u></a> is Cohere's cutting-edge AI workspace platform, designed to revolutionize the way enterprises utilize AI. It offers a secure and customizable environment, allowing companies to deploy AI while maintaining control over sensitive data. North integrates seamlessly with existing workflows, providing a trusted platform that connects AI agents with workplace tools and applications.<br /></p><h2><br />Why this role?</h2><p style=\"min-height:1.5em\">This role offers a unique opportunity to shape how enterprises harness the power of AI in real-world applications. As a bridge between our core North product and our clients’ engineering teams, you’ll be at the forefront of solving complex problems and securely integrating AI into critical sectors such as finance, healthcare, and telecommunications.</p><p style=\"min-height:1.5em\">We’re looking for Software Engineers with Applied AI experience who can own the design, build, and deployment of agentic workflows powered by Large Language Models (LLMs), from early prototypes to production-grade AI agents, to deliver concrete business value in enterprise workflows. You’ll work closely with customers on real-world business problems, often building first-of-their-kind agent workflows that integrate LLMs with tools, APIs, and data sources. While our pace is startup-fast, the bar is enterprise-high: agents must be reliable, observable, safe, and auditable from day one.</p><p style=\"min-height:1.5em\"><em>Note: between 20 - 40% travel anticipated.</em></p><h2><br />In this role, you will:</h2><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">Work closely with our enterprise customers to translate high-value, ambiguous business problems into well-framed agentic workflows with clear success criteria and evaluation methodologies</p></li><li><p style=\"min-height:1.5em\">Lead the design, build, and delivery of LLM-powered agents that reason, plan, and act across tools, APIs, and sensitive enterprise data sources, with enterprise-grade reliability and performance</p></li><li><p style=\"min-height:1.5em\">Build and ship features for North, our AI workspace platform, working across the full product lifecycle from conceptualisation through production</p></li><li><p style=\"min-height:1.5em\">Take ownership of scoping and shaping use cases end-to-end, flexing into whatever technical area the problem demands (including frontend) to drive the most effective solution</p></li><li><p style=\"min-height:1.5em\">Contribute to shared frameworks and patterns that enable consistent, high-quality delivery across customers and teams</p></li><li><p style=\"min-height:1.5em\">Drive clarity in ambiguous situations, build alignment, and raise engineering quality across the organization</p></li><li><p style=\"min-height:1.5em\">Travel up to 20–40% to work on-site with customers and partners</p></li></ul><h2><br />You may be a good fit if:</h2><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">You have hands-on experience building and deploying production-grade software in Python; you write clean, testable, observable, scalable code</p></li><li><p style=\"min-height:1.5em\">You've built and deployed highly performant RAG and agentic applications, including agents that plan and execute multi-step tasks using patterns like ReAct or Plan-and-Execute</p></li><li><p style=\"min-height:1.5em\">You're deeply familiar with the LLM stack: frontier models, vector databases, and orchestration frameworks</p></li><li><p style=\"min-height:1.5em\">You have a proven ability to build robust evaluation frameworks, moving well beyond trial and error, to measure agent accuracy, safety, and latency</p></li><li><p style=\"min-height:1.5em\">You’re experienced working directly with customers and can lead technical discussions with enterprise stakeholders, translating ambiguous business needs into concrete technical specs</p></li><li><p style=\"min-height:1.5em\">You have experience owning the full scope of a use case end-to-end</p></li><li><p style=\"min-height:1.5em\">You thrive in fast-paced and ambiguous environments and can execute well even when priorities are shifting</p></li></ul><h2><br />It's a bonus if you have:</h2><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">Experience setting architectural standards for AI and agentic systems across distributed teams</p></li><li><p style=\"min-height:1.5em\">Experience flexing into unfamiliar technical areas, such as frontend, when the problem calls for it</p></li><li><p style=\"min-height:1.5em\">Exposure to regulated or sensitive industry environments (finance, healthcare, telecoms)</p></li><li><p style=\"min-height:1.5em\">Experience with enterprise security, compliance, or auditability requirements for AI systems</p><p style=\"min-height:1.5em\"></p></li></ul><p style=\"min-height:1.5em\"></p><h2><strong>Full-Time Employees at Cohere enjoy these Perks:</strong></h2><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">A weekly lunch stipend of $75/£75 or equivalent in your local currency for lunch.</p></li><li><p style=\"min-height:1.5em\">Full health and dental benefits, including a separate budget for mental health.</p></li><li><p style=\"min-height:1.5em\">RRSP matching, 401K, Pension Scheme.</p></li><li><p style=\"min-height:1.5em\">100% Parental Leave top-up for up to 6 months, for either parent.</p></li><li><p style=\"min-height:1.5em\">Annual enrichment benefits:</p><p style=\"min-height:1.5em\">Arts &amp; culture, fitness/wellness, quality time, and a workspace improvement credit.</p><p style=\"min-height:1.5em\">Education &amp; learning stipend for conferences, courses, and coaching.</p></li></ul><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">6 weeks of paid vacation (30 working days!)</p></li><li><p style=\"min-height:1.5em\">Budget for traveling to other offices if you are remote, plus an annual company offsite.</p></li></ul><p style=\"min-height:1.5em\"></p><h2><strong>How and Where We Work:</strong></h2><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">Cohere is remote-friendly, but we also have offices in Toronto, London, New York City, San Francisco, Montreal, Paris, Berlin and Seoul with more opening soon.</p></li><li><p style=\"min-height:1.5em\">For those in the office: a daily lunch program, plenty of snacks, and regular community and social events.</p></li><li><p style=\"min-height:1.5em\">For those not near an office: a co-working benefit so you can work alongside others in your city.</p></li><li><p style=\"min-height:1.5em\">Everyone receives a $500 home office stipend to set up your workspace properly.</p><p style=\"min-height:1.5em\"></p></li></ul><p style=\"min-height:1.5em\">If any of the above doesn’t line up exactly with your experience, we still encourage you to apply. </p><p style=\"min-height:1.5em\"><br />We strive to create an inclusive work environment for all; we welcome applicants from all backgrounds and are committed to providing equal opportunities. Should you require any accommodations during the recruitment process, please submit an<a target=\"_blank\" rel=\"noopener noreferrer nofollow\" href=\"https://docs.google.com/forms/d/12a6IrLdF3kI2nonKSr4tiFuz18rLQbaeYV-JM9L4o9Q/edit\"> Accommodations Request Form</a>, and we will work together to meet your needs.</p><p style=\"min-height:1.5em\"></p><p style=\"min-height:1.5em\">We may use AI-enabled tools to screen and assess applicants against the criteria for this position. This helps our recruiters identify potentially qualified candidates, but it doesn't limit the applications our recruiters may review or consider.</p><p style=\"min-height:1.5em\"></p><p style=\"min-height:1.5em\"><em>Beware of Scams: Cohere will never ask for payment or third-party services (e.g., CV writing) as part of our hiring process. All legitimate roles are listed on the Cohere careers page and LinkedIn only, with all communications from Cohere employees coming from an @cohere.com or @cw.cohere email alias. If jobs are viewed on other sites then please verify these through our </em><a target=\"_blank\" rel=\"noopener noreferrer\" href=\"https://cohere.com/careers\"><em>official careers</em></a><em> page.</em></p>",
+   "descriptionPlain": "WHO ARE WE?\n\nCohere is the leading security-first enterprise AI company.  We build cutting-edge foundation AI models and end-to-end products that are designed to solve real-world business problems.\n\nWe’re training and deploying frontier models for enterprises who are building AI systems. We believe that our work is instrumental to the widespread adoption of AI and we are looking for folks that want to be part of that.\n\nWe obsess over what we build. Each one of us is responsible for contributing to increasing the capabilities of our models and the value they drive for our customers. Cohere is a team of researchers, engineers, designers, and more, who are all passionate about their craft.\n\nWe are a global technology company headquartered in Toronto with key offices in London, New York City, San Francisco, Montreal, Paris, Berlin and Seoul. Join us!\n\n\n\nABOUT NORTH:\n\nNorth https://cohere.com/north is Cohere's cutting-edge AI workspace platform, designed to revolutionize the way enterprises utilize AI. It offers a secure and customizable environment, allowing companies to deploy AI while maintaining control over sensitive data. North integrates seamlessly with existing workflows, providing a trusted platform that connects AI agents with workplace tools and applications.\n\n\n\n\nWHY THIS ROLE?\n\nThis role offers a unique opportunity to shape how enterprises harness the power of AI in real-world applications. As a bridge between our core North product and our clients’ engineering teams, you’ll be at the forefront of solving complex problems and securely integrating AI into critical sectors such as finance, healthcare, and telecommunications.\n\nWe’re looking for Software Engineers with Applied AI experience who can own the design, build, and deployment of agentic workflows powered by Large Language Models (LLMs), from early prototypes to production-grade AI agents, to deliver concrete business value in enterprise workflows. You’ll work closely with customers on real-world business problems, often building first-of-their-kind agent workflows that integrate LLMs with tools, APIs, and data sources. While our pace is startup-fast, the bar is enterprise-high: agents must be reliable, observable, safe, and auditable from day one.\n\nNote: between 20 - 40% travel anticipated.\n\n\n\nIN THIS ROLE, YOU WILL:\n\n - Work closely with our enterprise customers to translate high-value, ambiguous business problems into well-framed agentic workflows with clear success criteria and evaluation methodologies\n\n - Lead the design, build, and delivery of LLM-powered agents that reason, plan, and act across tools, APIs, and sensitive enterprise data sources, with enterprise-grade reliability and performance\n\n - Build and ship features for North, our AI workspace platform, working across the full product lifecycle from conceptualisation through production\n\n - Take ownership of scoping and shaping use cases end-to-end, flexing into whatever technical area the problem demands (including frontend) to drive the most effective solution\n\n - Contribute to shared frameworks and patterns that enable consistent, high-quality delivery across customers and teams\n\n - Drive clarity in ambiguous situations, build alignment, and raise engineering quality across the organization\n\n - Travel up to 20–40% to work on-site with customers and partners\n\n\n\nYOU MAY BE A GOOD FIT IF:\n\n - You have hands-on experience building and deploying production-grade software in Python; you write clean, testable, observable, scalable code\n\n - You've built and deployed highly performant RAG and agentic applications, including agents that plan and execute multi-step tasks using patterns like ReAct or Plan-and-Execute\n\n - You're deeply familiar with the LLM stack: frontier models, vector databases, and orchestration frameworks\n\n - You have a proven ability to build robust evaluation frameworks, moving well beyond trial and error, to measure agent accuracy, safety, and latency\n\n - You’re experienced working directly with customers and can lead technical discussions with enterprise stakeholders, translating ambiguous business needs into concrete technical specs\n\n - You have experience owning the full scope of a use case end-to-end\n\n - You thrive in fast-paced and ambiguous environments and can execute well even when priorities are shifting\n\n\n\nIT'S A BONUS IF YOU HAVE:\n\n - Experience setting architectural standards for AI and agentic systems across distributed teams\n\n - Experience flexing into unfamiliar technical areas, such as frontend, when the problem calls for it\n\n - Exposure to regulated or sensitive industry environments (finance, healthcare, telecoms)\n\n - Experience with enterprise security, compliance, or auditability requirements for AI systems\n   \n   \n\n\n\n\nFULL-TIME EMPLOYEES AT COHERE ENJOY THESE PERKS:\n\n - A weekly lunch stipend of $75/£75 or equivalent in your local currency for lunch.\n\n - Full health and dental benefits, including a separate budget for mental health.\n\n - RRSP matching, 401K, Pension Scheme.\n\n - 100% Parental Leave top-up for up to 6 months, for either parent.\n\n - Annual enrichment benefits:\n   \n   Arts & culture, fitness/wellness, quality time, and a workspace improvement credit.\n   \n   Education & learning stipend for conferences, courses, and coaching.\n\n - 6 weeks of paid vacation (30 working days!)\n\n - Budget for traveling to other offices if you are remote, plus an annual company offsite.\n\n\n\n\nHOW AND WHERE WE WORK:\n\n - Cohere is remote-friendly, but we also have offices in Toronto, London, New York City, San Francisco, Montreal, Paris, Berlin and Seoul with more opening soon.\n\n - For those in the office: a daily lunch program, plenty of snacks, and regular community and social events.\n\n - For those not near an office: a co-working benefit so you can work alongside others in your city.\n\n - Everyone receives a $500 home office stipend to set up your workspace properly.\n   \n   \n\nIf any of the above doesn’t line up exactly with your experience, we still encourage you to apply. \n\n\nWe strive to create an inclusive work environment for all; we welcome applicants from all backgrounds and are committed to providing equal opportunities. Should you require any accommodations during the recruitment process, please submit an Accommodations Request Form https://docs.google.com/forms/d/12a6IrLdF3kI2nonKSr4tiFuz18rLQbaeYV-JM9L4o9Q/edit, and we will work together to meet your needs.\n\n\n\nWe may use AI-enabled tools to screen and assess applicants against the criteria for this position. This helps our recruiters identify potentially qualified candidates, but it doesn't limit the applications our recruiters may review or consider.\n\n\n\nBeware of Scams: Cohere will never ask for payment or third-party services (e.g., CV writing) as part of our hiring process. All legitimate roles are listed on the Cohere careers page and LinkedIn only, with all communications from Cohere employees coming from an @cohere.com or @cw.cohere email alias. If jobs are viewed on other sites then please verify these through our official careers https://cohere.com/careers page.",
+   "compensation": {
+    "compensationTierSummary": "CA$175K – CA$385K • Offers Equity • Multiple Ranges",
+    "scrapeableCompensationSalarySummary": "CA$175K - CA$385K",
+    "compensationTiers": [
+     {
+      "id": "eb7ee12d-6d32-424f-885e-0415ba5d99f6",
+      "tierSummary": "Base Salary CA$175K – CA$385K • Offers Equity",
+      "title": "Canada",
+      "additionalInformation": null,
+      "components": [
+       {
+        "id": "71dadb54-2f9f-4554-803f-f8a2d6739c71",
+        "summary": "Base Salary CA$175K – CA$385K",
+        "compensationType": "Salary",
+        "interval": "1 YEAR",
+        "currencyCode": "CAD",
+        "minValue": 175000,
+        "maxValue": 385000
+       },
+       {
+        "id": "5d554f9e-1e8c-49ac-87ce-8886faccf8af",
+        "summary": "Offers Equity",
+        "compensationType": "EquityPercentage",
+        "interval": "NONE",
+        "currencyCode": null,
+        "minValue": null,
+        "maxValue": null
+       }
+      ]
+     },
+     {
+      "id": "7f1e5ec1-3e9e-4dff-9da7-41a6fda8beab",
+      "tierSummary": "Base Salary $140K – $325K • Offers Equity",
+      "title": "USA - California, New York and Washington",
+      "additionalInformation": null,
+      "components": [
+       {
+        "id": "05181485-9ced-48f7-aa57-239cc93ea82a",
+        "summary": "Base Salary $140K – $325K",
+        "compensationType": "Salary",
+        "interval": "1 YEAR",
+        "currencyCode": "USD",
+        "minValue": 140000,
+        "maxValue": 325000
+       },
+       {
+        "id": "1abeef21-23f3-4dc3-9888-8705313e64d4",
+        "summary": "Offers Equity",
+        "compensationType": "EquityPercentage",
+        "interval": "NONE",
+        "currencyCode": null,
+        "minValue": null,
+        "maxValue": null
+       }
+      ]
+     },
+     {
+      "id": "029f9d64-993e-48f4-a03b-2bade52a3c00",
+      "tierSummary": "Base Salary $120K – $275K • Offers Equity",
+      "title": "USA - All Other States",
+      "additionalInformation": null,
+      "components": [
+       {
+        "id": "2eb5539c-3ec3-4d8d-b563-ce009a5fb025",
+        "summary": "Offers Equity",
+        "compensationType": "EquityPercentage",
+        "interval": "NONE",
+        "currencyCode": null,
+        "minValue": null,
+        "maxValue": null
+       },
+       {
+        "id": "a54de582-db6d-4f45-920f-543f73d7d6a4",
+        "summary": "Base Salary $120K – $275K",
+        "compensationType": "Salary",
+        "interval": "1 YEAR",
+        "currencyCode": "USD",
+        "minValue": 120000,
+        "maxValue": 275000
+       }
+      ]
+     }
+    ],
+    "summaryComponents": [
+     {
+      "compensationType": "Salary",
+      "interval": "1 YEAR",
+      "currencyCode": "CAD",
+      "minValue": 175000,
+      "maxValue": 385000
+     },
+     {
+      "compensationType": "EquityPercentage",
+      "minValue": null,
+      "maxValue": null,
+      "interval": "1 YEAR"
+     }
+    ]
+   }
+  }
+ ],
+ "apiVersion": "1"
+}

@@ -687,6 +687,14 @@ was nothing to forget; 400 when `sender` is not a phone JID or a LID.
 
 `200 {"ok": true, "connected": true|false}`.
 
+## Career Intelligence
+
+`tools/career-intel` is a separate command-line tool the bot's `career-intel` skill calls to
+analyse job postings: it resolves public postings, verifies extractions against their source text
+and scores them against the owner's career profile. It is not part of the bridge and changes
+nothing in it. See [`tools/career-intel/README.md`](tools/career-intel/README.md) and
+[`docs/career-intelligence/architecture.md`](docs/career-intelligence/architecture.md).
+
 ## Development
 
 ```sh
@@ -699,26 +707,27 @@ nix build
 The bridge logic (`internal/bridge`) talks to WhatsApp only through the `WAClient` interface,
 so the handlers are tested with a fake client and never need a live connection.
 
-| Path                | Contents                                              |
-| ------------------- | ----------------------------------------------------- |
-| `cmd/zap-bridge`    | CLI: `login`, `join`, `groups`, `run`.                |
-| `internal/bridge`   | Group policy, triggers, webhook, media, HTTP API.     |
-| `internal/config`   | `config.toml` loading and validation.                 |
-| `internal/store`    | `messages.db`: messages and media (pure-Go SQLite).   |
-| `internal/wa`       | whatsmeow session and the `WAClient` adapter.         |
-| `nix/`              | Package and the home-manager / NixOS modules.         |
+| Path                 | Contents                                               |
+| -------------------- | ------------------------------------------------------ |
+| `cmd/zap-bridge`     | CLI: `login`, `join`, `groups`, `run`.                 |
+| `internal/bridge`    | Group policy, triggers, webhook, media, HTTP API.      |
+| `internal/config`    | `config.toml` loading and validation.                  |
+| `internal/store`     | `messages.db`: messages and media (pure-Go SQLite).    |
+| `internal/wa`        | whatsmeow session and the `WAClient` adapter.          |
+| `nix/`               | Packages and the home-manager / NixOS modules.         |
+| `tools/career-intel` | Career Intelligence CLI (Python), its tests and skill. |
 
 ### CI quality gate
 
 Every pull request and every push to `main` runs `.github/workflows/ci.yml`. All four jobs
 must pass before a pull request can merge:
 
-| Check  | What it runs                                                                       |
-| ------ | ---------------------------------------------------------------------------------- |
-| `test` | `gofmt -l` (fails on a diff), `go vet`, `go test -race -shuffle=on -count=1 ./...` |
-| `lint` | `golangci-lint` v2 with the linters in `.golangci.yml`                             |
-| `vuln` | `govulncheck` against the Go vulnerability database                                |
-| `nix`  | `nix build` and `nix flake check`                                                  |
+| Check  | What it runs                                                                         |
+| ------ | ------------------------------------------------------------------------------------ |
+| `test` | `gofmt -l` (fails on a diff), `go vet`, `go test -race -shuffle=on -count=1 ./...`   |
+| `lint` | `golangci-lint` v2 with the linters in `.golangci.yml`                               |
+| `vuln` | `govulncheck` against the Go vulnerability database                                  |
+| `nix`  | `nix build`, `nix build .#career-intel` (ruff and its unit tests), `nix flake check` |
 
 To run the same gate locally:
 
