@@ -60,6 +60,30 @@ class Resolve(AppCase):
         self.assertEqual(listed["total"], 1)
         self.assertEqual(untrusted["jobs"][0]["job_id"], lever["job_id"])
 
+    def test_pages_selected_by_query_do_not_overwrite_each_other(self) -> None:
+        # Review finding 6: ?id=2 replaced ?id=1 and deleted its verified requirements.
+        def page(title: str, text: str) -> str:
+            node = {"@type": "JobPosting", "title": title, "description": text,
+                    "hiringOrganization": {"name": "Acme"}}  # fmt: skip
+            return f'<script type="application/ld+json">{json.dumps(node)}</script>'
+
+        base = "https://careers.example.com/job"
+        self.transport.routes[base + "?id=1"] = page(
+            "LLM Engineer", "Build RAG pipelines in Python for our search product."
+        )
+        self.transport.routes[base + "?id=2"] = page(
+            "Data Analyst", "Own dashboards and reporting for the finance team."
+        )
+        _, first, _ = self.run_cli("resolve", base + "?id=1", "--no-text")
+        payload = {"requirements": [{"kind": "technology", "skill": "rag",
+                                     "quote": "Build RAG pipelines"}]}  # fmt: skip
+        self.run_cli("extract", str(first["job_id"]), stdin=json.dumps(payload))
+        _, second, _ = self.run_cli("resolve", base + "?id=2", "--no-text")
+        self.assertEqual(second["status"], "new")
+        self.assertNotEqual(second["job_id"], first["job_id"])
+        _, again, shown = self.run_cli("show", str(first["job_id"]), "--no-text")
+        self.assertEqual((shown["title"], again["requirements_stored"]), ("LLM Engineer", 1))
+
     def test_closed_or_wrong_postings_are_reported_not_substituted(self) -> None:
         code, trusted, _ = self.run_cli("resolve", "https://boards.greenhouse.io/scaleai/jobs/1")
         self.assertEqual((code, trusted["error"]["code"]), (4, "posting_gone"))

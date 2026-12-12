@@ -152,13 +152,13 @@ class JsonLd(unittest.TestCase):
         # Real pages escape the closing tag inside JSON, or the script element would end.
         body = json.dumps(node).replace("</", "<\\/")
         page = f'<script type="application/ld+json">{body}</script>'
-        job = jsonld.parse_page("https://careers.example.com/a?utm=1", page)[0]
+        job = jsonld.parse_page("https://careers.example.com/a?utm_source=x", page)[0]
         self.assertEqual(job.description_text, "Build RAG systems.")
         self.assertEqual((job.work_mode, job.employment_type), ("remote", "full_time"))
         self.assertEqual(job.location, "Recife, BR")
         self.assertEqual((job.salary_min, job.salary_max, job.salary_currency, job.salary_period),
                          (15000.0, 22000.0, "BRL", "month"))  # fmt: skip
-        same = jsonld.parse_page("https://careers.example.com/a?utm=2#x", page)[0]
+        same = jsonld.parse_page("https://careers.example.com/a/?gclid=2&utm_medium=y#x", page)[0]
         self.assertEqual(job.external_id, same.external_id)
 
     def test_pages_without_a_posting(self) -> None:
@@ -234,6 +234,32 @@ class Text(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JsonLdPageKey(unittest.TestCase):
+    """Review finding 6: postings selected by a query parameter are different postings."""
+
+    def test_identifying_query_parameters_are_part_of_the_key(self) -> None:
+        key = jsonld.page_key
+        base = "https://careers.example.com/job"
+        distinct = {
+            key(base), key(base + "?id=1"), key(base + "?id=2"), key(base + "?gh_jid=1"),
+            key(base + "?jobId=1"), key(base + "?id=1&lang=pt"), key(base + "/1"),
+            key("https://other.example.com/job?id=1"),
+        }  # fmt: skip
+        self.assertEqual(len(distinct), 8)
+
+    def test_tracking_parameters_order_case_and_fragment_are_not(self) -> None:
+        key = jsonld.page_key
+        same = {
+            key("https://careers.example.com/job?id=1&lang=pt"),
+            key("https://CAREERS.example.com/job/?lang=pt&id=1"),
+            key("https://careers.example.com/job?utm_source=li&id=1&lang=pt&gh_src=abc#apply"),
+            key(
+                "https://careers.example.com/job?id=1&fbclid=x&lang=pt&ref=whatsapp&UTM_Campaign=z"
+            ),
+        }
+        self.assertEqual(len(same), 1)
 
 
 class MalformedUpstream(unittest.TestCase):
