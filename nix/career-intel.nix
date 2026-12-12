@@ -18,6 +18,8 @@ python3Packages.buildPythonApplication {
       ../tools/career-intel/pyproject.toml
       ../tools/career-intel/src
       ../tools/career-intel/tests
+      # The tests read the skill: its commands must carry no sender text.
+      ../tools/career-intel/skill
     ];
   };
 
