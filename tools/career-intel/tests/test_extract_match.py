@@ -392,9 +392,10 @@ class ProfileAndMatch(ExtractCase):
 
     def test_sync_follows_the_contract(self) -> None:
         result = self.sync()
-        self.assertEqual(result["synced"], 7)
-        # kubernetes says draft; go has no status, which the contract reads as a draft.
-        self.assertEqual(result["drafts"], 2)
+        self.assertEqual(result["synced"], 8)
+        # kubernetes says draft; go and llmops have no status, which the contract reads as
+        # a draft.
+        self.assertEqual(result["drafts"], 3)
         self.assertEqual(result["not_assessed"], 1)
         skipped = {s["note"]: s["reason"] for s in result["skipped"]}
         self.assertEqual(skipped, {
@@ -404,8 +405,8 @@ class ProfileAndMatch(ExtractCase):
         })  # fmt: skip
         _, shown, _ = self.run_cli("profile", "--owner-chat")
         self.assertEqual([s["skill"] for s in shown["skills"]],
-                         ["go", "kubernetes", "llm-evaluation", "python", "rag", "rust",
-                          "terraform"])  # fmt: skip
+                         ["go", "kubernetes", "llm-evaluation", "llmops", "python", "rag",
+                          "rust", "terraform"])  # fmt: skip
         by_skill = {s["skill"]: s for s in shown["skills"]}
         self.assertEqual((by_skill["go"]["status"], by_skill["terraform"]["level"]),
                          ("draft", "unknown"))  # fmt: skip
@@ -419,9 +420,13 @@ class ProfileAndMatch(ExtractCase):
         self.assertEqual(shown["audience"], "group")
         by_skill = {s["skill"]: s for s in shown["skills"]}
         # Names and aliases are what the agent maps requirements with.
-        self.assertEqual(by_skill["llm-evaluation"], {"skill": "llm-evaluation",
-                                                      "aliases": ["evals", "llm evals"]})  # fmt: skip
-        self.assertEqual(by_skill["terraform"], {"skill": "terraform", "aliases": ["tf"]})
+        self.assertEqual(by_skill["llm-evaluation"],
+                         {"skill": "llm-evaluation", "aliases": ["evals", "llm evals"],
+                          "status": "active"})  # fmt: skip
+        self.assertEqual(by_skill["terraform"],
+                         {"skill": "terraform", "aliases": ["tf"], "status": "active"})  # fmt: skip
+        # A private draft keeps its level to itself, never its draft status.
+        self.assertEqual(by_skill["llmops"], {"skill": "llmops", "aliases": [], "status": "draft"})
         self.assertEqual(by_skill["python"]["level"], "strong")
         self.assertNotIn("evidence", by_skill["python"])
         _, owner, _ = self.run_cli("profile", "--owner-chat")
@@ -435,7 +440,7 @@ class ProfileAndMatch(ExtractCase):
         (copy / "knowledge/career/rust.md").unlink()
         self.config.context_path = copy
         result = self.sync()
-        self.assertEqual(result["synced"], 6)
+        self.assertEqual(result["synced"], 7)
 
     def test_a_database_from_before_the_unknown_level_is_upgraded(self) -> None:
         from career_intel import db
@@ -448,7 +453,7 @@ class ProfileAndMatch(ExtractCase):
         conn.execute("PRAGMA user_version = 1")
         db.connect(self.config.db_path).close()
         self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], db.SCHEMA_VERSION)
-        self.assertEqual(self.sync()["synced"], 7)
+        self.assertEqual(self.sync()["synced"], 8)
 
     def test_missing_checkout_is_an_explicit_error(self) -> None:
         self.config.context_path = self.tmp / "nowhere"
@@ -484,7 +489,7 @@ class ProfileAndMatch(ExtractCase):
         self.assertEqual(trusted["score"], round(100 * earned / 13, 1))
         self.assertEqual(trusted["coverage"], round(13 / 14, 3))
         self.assertEqual(trusted["counts"], {"gap": 1, "unknown": 1, "partial": 1, "have": 3})
-        self.assertEqual((trusted["profile_skills"], trusted["profile_skills_assessed"]), (7, 6))
+        self.assertEqual((trusted["profile_skills"], trusted["profile_skills_assessed"]), (8, 7))
         by_skill = {e["skill"]: e for e in untrusted["evidence"]}
         self.assertEqual(set(by_skill),
                          {"python", "rag", "llm-evaluation", "kubernetes", "rust", "terraform"})  # fmt: skip
@@ -527,7 +532,8 @@ class ProfileAndMatch(ExtractCase):
             self.assertEqual(
                 by_skill[skill],
                 {"skill": skill, "status": status, "kind": by_skill[skill]["kind"],
-                 "weight": by_skill[skill]["weight"], "job_quotes": by_skill[skill]["job_quotes"]},
+                 "weight": by_skill[skill]["weight"], "job_quotes": by_skill[skill]["job_quotes"],
+                 "profile_confirmed": True},
             )  # fmt: skip
         self.assertNotIn("private evidence", json.dumps([trusted, untrusted]))
         # Notes the owner marked shareable keep their level, draft flag and evidence.
@@ -543,6 +549,37 @@ class ProfileAndMatch(ExtractCase):
         private = {e["skill"]: e for e in owner["evidence"]}["llm-evaluation"]
         self.assertIn("private evidence", private["profile_evidence"])
         self.assertEqual(private["profile_level"], "expert")
+
+    def test_a_private_draft_is_unconfirmed_for_every_audience(self) -> None:
+        # Review round 2, A: a private note without a status (a draft, level strong) was
+        # shown to the group as "have", at full weight, with nothing saying it is unconfirmed.
+        self.sync()
+        _, job, _ = self.run_cli(
+            "ingest-text", "--company", "Initech", "--title", "Platform Engineer",
+            stdin="Requirements\n- LLMOps experience in production\n- Strong Python skills\n"
+                  "- Kubernetes in production\n",
+        )  # fmt: skip
+        job_id = str(job["job_id"])
+        self.run_cli("extract", job_id, stdin=json.dumps({"requirements": [
+            {"kind": "required", "skill": "llmops", "quote": "LLMOps experience in production"},
+            {"kind": "required", "skill": "python", "quote": "Strong Python skills"},
+            {"kind": "technology", "skill": "kubernetes", "quote": "Kubernetes in production"},
+        ]}))  # fmt: skip
+        for flags in ([], ["--owner-chat"]):
+            _, trusted, untrusted = self.run_cli("match", job_id, *flags)
+            by_skill = {e["skill"]: e for e in untrusted["evidence"]}
+            self.assertEqual(by_skill["llmops"]["status"], "have", flags)
+            self.assertIs(by_skill["llmops"]["profile_confirmed"], False, flags)
+            self.assertIs(by_skill["kubernetes"]["profile_confirmed"], False, flags)
+            self.assertIs(by_skill["python"]["profile_confirmed"], True, flags)
+            # llmops (required, 3) and kubernetes (technology, 2) of a scored weight of 8.
+            self.assertEqual(trusted["unconfirmed"],
+                             {"skills": 2, "weight": 5.0, "share_of_scored_weight": 0.625})  # fmt: skip
+            self.assertTrue(any("unconfirmed" in n for n in trusted["notes"]), flags)
+        _, _, group = self.run_cli("match", job_id)
+        private = {e["skill"]: e for e in group["evidence"]}["llmops"]
+        self.assertNotIn("profile_level", private)
+        self.assertNotIn("profile_evidence", private)
 
     def test_the_owner_view_needs_the_explicit_flag(self) -> None:
         self.sync()

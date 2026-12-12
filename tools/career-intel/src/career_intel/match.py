@@ -24,11 +24,14 @@ def status_for(level: str | None) -> str:
 
 
 def shareable(row: sqlite3.Row | None, config: Config, audience: str) -> bool:
-    """Whether what a note says (level, draft status, evidence) may be shown to the audience.
+    """Whether what a note says (level, evidence) may be shown to the audience.
 
     The owner's private chat sees every note. A group sees only notes whose visibility the
-    configuration lists as shareable; for the others it gets the skill name and the
-    have/partial/gap/unknown status, nothing more.
+    configuration lists as shareable; for the others it gets the skill name, the
+    have/partial/gap/unknown status and whether the note is confirmed, nothing more.
+
+    Whether a note is a draft is never hidden: the profile contract says a draft must be
+    presented as unconfirmed, and a status shown without that marker would overstate it.
     """
     return row is not None and (audience == "owner" or row["visibility"] in config.share_visibility)
 
@@ -93,12 +96,10 @@ def compute(conn: sqlite3.Connection, config: Config, job_id: int, now: str,
              None if confirmed is None else int(confirmed), row["source_note_id"] if row else None),
         )  # fmt: skip
         shown = {**entry, "status": status}
+        if row is not None:
+            shown["profile_confirmed"] = confirmed
         if shareable(row, config, audience):
-            shown.update(
-                profile_level=level,
-                profile_confirmed=confirmed,
-                profile_evidence=row["evidence"],
-            )
+            shown.update(profile_level=level, profile_evidence=row["evidence"])
             if audience == "owner":
                 shown["source_note_id"] = row["source_note_id"]
         evidence.append(shown)
@@ -116,8 +117,14 @@ def compute(conn: sqlite3.Connection, config: Config, job_id: int, now: str,
             "Skills marked unknown are absent from the profile or not assessed in it yet. They "
             "are excluded from the score and reported through coverage; they are not gaps."
         )
-    if any(e.get("profile_confirmed") is False for e in evidence):
-        notes.append("Some profile notes are drafts the owner has not confirmed yet.")
+    drafts = [e for e in evidence if e.get("profile_confirmed") is False]
+    draft_weight = sum(e["weight"] for e in drafts if e["status"] != "unknown")
+    if drafts:
+        notes.append(
+            "Some profile notes are drafts the owner has not confirmed yet. Every skill with "
+            "profile_confirmed false must be presented as unconfirmed, and the score says "
+            "how much of it rests on them."
+        )
     return {
         "job_id": job_id,
         "score": score,
@@ -128,6 +135,14 @@ def compute(conn: sqlite3.Connection, config: Config, job_id: int, now: str,
             {r["skill"] for r in table.values() if r["level"] != "unknown"}
         ),
         "counts": {s: sum(1 for e in evidence if e["status"] == s) for s in order},
+        # How much of the score rests on notes the owner has not confirmed.
+        "unconfirmed": {
+            "skills": len(drafts),
+            "weight": draft_weight,
+            "share_of_scored_weight": round(draft_weight / known_weight, 3)
+            if known_weight
+            else None,
+        },
         "weights": config.weights,
         "level_scores": LEVEL_SCORE,
         "evidence": evidence,
