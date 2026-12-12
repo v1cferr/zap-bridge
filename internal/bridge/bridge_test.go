@@ -242,6 +242,97 @@ func TestTriggers(t *testing.T) {
 	}
 }
 
+func TestTriggerQuotedFromStore(t *testing.T) {
+	b, _, nt := newTestBridge(t)
+	bobMsg := textMsg(allowedGroup, bobPhone, "Q1", "the clinic is Vida Vet")
+	bobMsg.Info.PushName = "Bob"
+	b.HandleMessage(context.Background(), bobMsg)
+	quote := &waE2E.ContextInfo{StanzaID: proto.String("Q1"), Participant: proto.String(bobPhone.String())}
+	b.HandleMessage(context.Background(), extMsg(allowedGroup, alicePhone, "T1", "/zap book this clinic", quote))
+	b.Wait()
+
+	if len(nt.sent) != 1 || nt.sent[0].Quoted == nil {
+		t.Fatalf("want one trigger with quoted, got %+v", nt.sent)
+	}
+	q := nt.sent[0].Quoted
+	if q.ID != "Q1" || q.Sender != bobPhone.String() || q.SenderName != "Bob" ||
+		q.Text != "the clinic is Vida Vet" || q.Kind != KindText || q.Timestamp.IsZero() {
+		t.Fatalf("unexpected quoted %+v", q)
+	}
+	if q.Media != nil {
+		t.Fatalf("text quote must carry no media, got %+v", q.Media)
+	}
+}
+
+func TestTriggerQuotedWithMedia(t *testing.T) {
+	b, _, nt := newTestBridge(t)
+	ctx := context.Background()
+	if err := b.Store.Save(ctx, store.Message{
+		Chat: allowedGroup.String(), ID: "IMG1", Sender: bobPhone.String(), SenderName: "Bob",
+		Timestamp: time.Unix(1_700_000_000, 0), Text: "flyer", Kind: KindImage,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Store.AddMedia(ctx, store.Media{
+		Chat: allowedGroup.String(), ID: "IMG1", Kind: KindImage, Mime: "image/jpeg",
+		Timestamp: time.Unix(1_700_000_000, 0), Path: "/media/IMG1.jpg",
+		Status: store.MediaDownloaded, Description: "a flyer of the Vida Vet clinic",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	quote := &waE2E.ContextInfo{StanzaID: proto.String("IMG1"), Participant: proto.String(bobPhone.String())}
+	b.HandleMessage(ctx, extMsg(allowedGroup, alicePhone, "T1", "/zap what clinic is this?", quote))
+	b.Wait()
+
+	if len(nt.sent) != 1 || nt.sent[0].Quoted == nil || nt.sent[0].Quoted.Media == nil {
+		t.Fatalf("want one trigger with quoted media, got %+v", nt.sent)
+	}
+	m := nt.sent[0].Quoted.Media
+	if m.Type != KindImage || m.Mime != "image/jpeg" || m.Path != "/media/IMG1.jpg" ||
+		m.Status != store.MediaDownloaded || m.Description != "a flyer of the Vida Vet clinic" {
+		t.Fatalf("unexpected quoted media %+v", m)
+	}
+}
+
+func TestTriggerQuotedNotStoredFallsBackToContextInfo(t *testing.T) {
+	b, _, nt := newTestBridge(t)
+	quote := &waE2E.ContextInfo{
+		StanzaID:    proto.String("OLD1"),
+		Participant: proto.String(bobPhone.String()),
+		QuotedMessage: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
+			Caption: proto.String("Vida Vet flyer"),
+		}},
+	}
+	b.HandleMessage(context.Background(), extMsg(allowedGroup, alicePhone, "T1", "/zap what is this?", quote))
+	b.Wait()
+
+	if len(nt.sent) != 1 || nt.sent[0].Quoted == nil {
+		t.Fatalf("want one trigger with quoted, got %+v", nt.sent)
+	}
+	q := nt.sent[0].Quoted
+	if q.ID != "OLD1" || q.Sender != bobPhone.String() || q.SenderName != "" ||
+		q.Text != "Vida Vet flyer" || q.Kind != KindImage || !q.Timestamp.IsZero() || q.Media != nil {
+		t.Fatalf("unexpected quoted %+v", q)
+	}
+}
+
+func TestTriggerWithoutQuoteOmitsQuoted(t *testing.T) {
+	b, _, nt := newTestBridge(t)
+	b.HandleMessage(context.Background(), textMsg(allowedGroup, alicePhone, "T1", "/zap hello"))
+	b.Wait()
+
+	if len(nt.sent) != 1 || nt.sent[0].Quoted != nil {
+		t.Fatalf("want one trigger without quoted, got %+v", nt.sent)
+	}
+	body, err := json.Marshal(nt.sent[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), `"quoted"`) {
+		t.Fatalf("payload JSON must omit quoted, got %s", body)
+	}
+}
+
 func doJSON(t *testing.T, h http.Handler, method, target, body string) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
 	req := httptest.NewRequest(method, target, strings.NewReader(body))

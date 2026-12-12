@@ -185,7 +185,7 @@ func (b *Bridge) HandleMessage(ctx context.Context, evt *events.Message) {
 	b.wg.Add(1)
 	go func() {
 		defer b.wg.Done()
-		b.handleTrigger(ctx, info, m, c)
+		b.handleTrigger(ctx, info, m, content, c)
 	}()
 }
 
@@ -272,7 +272,7 @@ func isMediaKind(kind string) bool {
 	return false
 }
 
-func (b *Bridge) handleTrigger(ctx context.Context, info types.MessageInfo, m store.Message, c caller) {
+func (b *Bridge) handleTrigger(ctx context.Context, info types.MessageInfo, m store.Message, cnt content, c caller) {
 	if err := b.WA.React(ctx, info.Chat, info.Sender.ToNonAD(), info.ID, PendingReaction); err != nil {
 		b.Log.Warn("react pending", "chat", m.Chat, "id", m.ID, "err", err)
 	}
@@ -286,10 +286,40 @@ func (b *Bridge) handleTrigger(ctx context.Context, info types.MessageInfo, m st
 		QuotaUsed:  c.used,
 		Text:       m.Text,
 		Timestamp:  m.Timestamp,
+		Quoted:     b.buildQuoted(ctx, m.Chat, cnt),
 	}
 	b.notifyCall(c, p.ChatName, m.Text)
 	// Webhook.Send logs every failure itself.
 	_ = b.Notifier.Send(ctx, p)
+}
+
+// buildQuoted assembles the quoted part of a trigger payload, or nil when the trigger
+// replied to nothing. The stored copy of the quoted message is preferred; when it is
+// not stored (sent before the bot joined the group), the copy WhatsApp embeds in the
+// reply fills in text and kind, and the payload still carries id and sender.
+func (b *Bridge) buildQuoted(ctx context.Context, chat string, cnt content) *QuotedPayload {
+	if cnt.quotedID == "" {
+		return nil
+	}
+	q := &QuotedPayload{ID: cnt.quotedID, Sender: cnt.quotedSender}
+	if m, err := b.Store.Get(ctx, chat, cnt.quotedID); err == nil {
+		q.Sender, q.SenderName = m.Sender, m.SenderName
+		q.Text, q.Kind, q.Timestamp = m.Text, m.Kind, m.Timestamp
+	} else if qc, ok := extract(cnt.quoted); ok {
+		q.Text, q.Kind = qc.text, qc.kind
+	}
+	if !isMediaKind(q.Kind) {
+		return q
+	}
+	item, err := b.Store.GetMedia(ctx, chat, cnt.quotedID)
+	if err != nil {
+		return q
+	}
+	q.Media = &QuotedMedia{
+		Type: item.Kind, Mime: item.Mime, Path: item.Path, Status: item.Status,
+		Description: item.Description, Transcript: item.Transcript,
+	}
+	return q
 }
 
 // Message kinds stored in messages.db.
@@ -313,7 +343,10 @@ type content struct {
 	quotedID string
 	// quotedSender is the author of the quoted message, as sent by WhatsApp.
 	quotedSender string
-	mentioned    []string
+	// quoted is the copy of the quoted message WhatsApp embeds in a reply. It fills
+	// the trigger payload when the quoted message is not in the store.
+	quoted    *waE2E.Message
+	mentioned []string
 }
 
 // extract pulls the storable content out of a message. It returns false for
@@ -375,6 +408,7 @@ func extract(msg *waE2E.Message) (content, bool) {
 	if ctxInfo != nil {
 		c.quotedID = ctxInfo.GetStanzaID()
 		c.quotedSender = ctxInfo.GetParticipant()
+		c.quoted = ctxInfo.GetQuotedMessage()
 		c.mentioned = ctxInfo.GetMentionedJID()
 	}
 	return c, true
