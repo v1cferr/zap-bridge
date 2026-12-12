@@ -351,7 +351,12 @@ class App:
                     job_id, status = store.upsert(self.conn, self.config, p, now)
                     ids[p.external_id] = job_id
                     counts[status] += 1
-            closed = store.mark_closed(self.conn, ats, org, {p.external_id for p in postings}, now)
+            # A posting is closed only when a complete listing no longer has it. An entry
+            # that could not be read may be any stored posting, so nothing is closed then.
+            closed = 0
+            if not postings.skipped:
+                seen = {p.external_id for p in postings}
+                closed = store.mark_closed(self.conn, ats, org, seen, now)
             db.log_event(self.conn, now, "board", f"{ats}/{org}: {len(postings)} listed, {counts}")
 
         shown = [p for p in postings if not needle or needle in norm_name(p.title)]
@@ -374,7 +379,7 @@ class App:
             "priority_postings": sum(
                 1 for p in postings if store.priority_role(self.config, p.title)
             ),
-            "stored": counts, "closed": closed,
+            "stored": counts, "closed": closed, "unreadable_entries": postings.skipped,
         }  # fmt: skip
         return trusted, {"org": org, "postings": listing}
 
@@ -535,21 +540,24 @@ class App:
             if r["kind"] == "required":
                 entry["required"].add(r["id"])
         ranked = sorted(demand.items(), key=lambda kv: (-len(kv[1]["jobs"]), kv[0]))
-        skills = [
-            {"skill": k, "postings": len(v["jobs"]), "required_in": len(v["required"])}
-            for k, v in ranked[:25]
-        ]
-        gaps = []
+        # A key the profile has is the owner's own word. Any other key was proposed for a
+        # posting and named in its text, so it is third-party text and goes in the fence.
+        skills, outside, gaps = [], [], []
         for key, entry in ranked:
             row = entry["row"]
-            level = row["level"] if row is not None else None
-            if level not in (None, "unknown", "none", "learning"):
+            line = {"skill": key, "postings": len(entry["jobs"]),
+                    "required_in": len(entry["required"])}  # fmt: skip
+            if row is None:
+                outside.append(line)
                 continue
-            gap = {"skill": key, "postings": len(entry["jobs"]), "status": match.status_for(level)}
-            # The level itself only where the note may be shown to this audience.
-            if match.shareable(row, self.config, audience):
-                gap["profile_level"] = level
-            gaps.append(gap)
+            skills.append(line)
+            if row["level"] in ("unknown", "none", "learning"):
+                gap = {"skill": key, "postings": len(entry["jobs"]),
+                       "status": match.status_for(row["level"])}  # fmt: skip
+                # The level itself only where the note may be shown to this audience.
+                if match.shareable(row, self.config, audience):
+                    gap["profile_level"] = row["level"]
+                gaps.append(gap)
         salary_where = (
             "month >= ? AND salary_currency IS NOT NULL "
             "AND coalesce(salary_min, salary_max) IS NOT NULL"
@@ -579,8 +587,9 @@ class App:
             "work_mode_by_month": [dict(r) for r in q(
                 "SELECT * FROM v_work_mode_monthly WHERE month >= ? ORDER BY month, postings DESC",
                 (cutoff,))],
-            "skill_demand": skills,
-            "demanded_skills_weak_or_absent_in_profile": gaps[:15],
+            "skill_demand": skills[:25],
+            "demanded_skills_weak_in_profile": gaps[:15],
+            "demanded_skills_absent_from_profile": len(outside),
             # Every view below covers the same window as the totals.
             "published_salaries": [dict(r) for r in q(
                 "SELECT coalesce(priority_role, 'other') AS role, "
@@ -608,7 +617,10 @@ class App:
             "ORDER BY priority_postings DESC, postings DESC, company LIMIT 15",
             (cutoff,),
         ).fetchall()
-        return trusted, {"companies": [dict(r) for r in companies]}
+        return trusted, {
+            "companies": [dict(r) for r in companies],
+            "skill_demand_absent_from_profile": outside[:25],
+        }
 
     def status(self) -> tuple[dict, Any]:
         q = self.conn.execute

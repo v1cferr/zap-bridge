@@ -8,10 +8,12 @@ from urllib.parse import quote
 
 from ..errors import UpstreamError
 from ..model import (
+    Listing,
     Posting,
     dig,
     guarded,
     iso_datetime,
+    listing,
     norm_currency,
     norm_period,
     number,
@@ -75,11 +77,11 @@ def _load(body: str) -> dict:
     return data
 
 
-def parse_board(org: str, body: str) -> list[Posting]:
+def parse_board(org: str, body: str) -> Listing:
     jobs = _load(body).get("jobs")
     if not isinstance(jobs, list):
         raise UpstreamError("malformed_response")
-    return [p for j in objects(jobs) if j.get("id") and (p := guarded(_posting, org, j))]
+    return listing(_posting, org, jobs)
 
 
 def parse_job(org: str, job_id: str, body: str) -> Posting | None:
