@@ -1,0 +1,218 @@
+{
+ "jobs": [
+  {
+   "absolute_url": "https://job-boards.greenhouse.io/scaleai/jobs/4751149005",
+   "data_compliance": [
+    {
+     "type": "gdpr",
+     "requires_consent": false,
+     "requires_processing_consent": false,
+     "requires_retention_consent": false,
+     "retention_period": null,
+     "demographic_data_consent_applies": false
+    }
+   ],
+   "internal_job_id": 4462369005,
+   "location": {
+    "name": "Kuwait City, Kuwait"
+   },
+   "metadata": [
+    {
+     "id": 7904378005,
+     "name": "Domain",
+     "value": null,
+     "value_type": "multi_select"
+    },
+    {
+     "id": 9832886005,
+     "name": "External Department",
+     "value": "Engineering",
+     "value_type": "single_select"
+    }
+   ],
+   "id": 4751149005,
+   "updated_at": "2026-11-18T19:40:55-05:00",
+   "requisition_id": "GH-2420",
+   "title": "Senior Applied AI Engineer",
+   "pay_input_ranges": [],
+   "company_name": "Scale AI",
+   "first_published": "2026-11-10T09:48:49-05:00",
+   "language": "en",
+   "application_deadline": null,
+   "content": "&lt;h3 id=&quot;about-the-role&quot; data-lfile-container=&quot;5d0e7d02-a82a-4f72-b339-d4dd8e167a5f&quot; data-pm-slice=&quot;1 1 []&quot;&gt;About the role&lt;/h3&gt;\n&lt;p&gt;Scale&#39;s Global Public Sector team is focused on using AI to address critical challenges facing the public sector around the world. As a Senior Applied AI Engineer, you&#39;ll own the AI behaviour of production systems our clients depend on, including the agents, evaluations, and backend integration behind them. You&#39;ll lead delivery for your workstream and act as the technical point of contact for clients on how their AI performs on live data.&lt;/p&gt;\n&lt;h3 id=&quot;what-youll-do&quot;&gt;What you&#39;ll do&lt;/h3&gt;\n&lt;ul&gt;\n&lt;li&gt;Own the AI layer of production systems for public sector clients, including agents, model integration, and the backend services they run on&lt;/li&gt;\n&lt;li&gt;Build production agents from established architectural patterns, with reliable tool calling, guardrails, and observability&lt;/li&gt;\n&lt;li&gt;Select and adapt established evaluation methods, and design new evaluations for client-specific risks where the use case requires them&lt;/li&gt;\n&lt;li&gt;Apply context engineering, retrieval-augmented generation, model adaptation, or inference optimisation where the use case calls for them&lt;/li&gt;\n&lt;li&gt;Investigate regressions in the systems you own, lead root-cause analysis, and implement preventative changes&lt;/li&gt;\n&lt;li&gt;Lead project planning for your workstream and manage client expectations on scope, risk, and delivery&lt;/li&gt;\n&lt;li&gt;Codify recurring client work into reusable tooling, evaluation components, or guidance that other engineers adopt&lt;/li&gt;\n&lt;li&gt;Mentor engineers through code review, pairing, and delegated ownership&lt;/li&gt;\n&lt;/ul&gt;\n&lt;h3 id=&quot;what-we-look-for&quot;&gt;What we look for&lt;/h3&gt;\n&lt;ul&gt;\n&lt;li&gt;Backend engineering experience, with a track record of taking AI/ML systems into production and keeping them reliable&lt;/li&gt;\n&lt;li&gt;Experience owning the AI behaviour of a production system end to end, rather than delivering a component scoped by another team&lt;/li&gt;\n&lt;li&gt;Experience designing evaluations that tie model behaviour to real-world outcomes, and using them to catch regressions&lt;/li&gt;\n&lt;li&gt;Experience leading root-cause analysis on a production AI or ML system&lt;/li&gt;\n&lt;li&gt;Comfort working directly with clients, including explaining model behaviour and trade-offs to non-technical stakeholders&lt;/li&gt;\n&lt;li&gt;Experience handling regulated or sensitive data and designing for auditability; sovereign or on-premise deployment experience is valuable&lt;/li&gt;\n&lt;/ul&gt;\n&lt;h3 id=&quot;where-this-role-sits&quot;&gt;Where this role sits&lt;/h3&gt;\n&lt;p&gt;Your primary accountability covers production AI behaviour, its backend integration, and the evaluation required for a specific customer. Senior Full-Stack Engineers own the complete user-facing application and its infrastructure. ML Research Engineers lead novel agent architecture and the benchmark methodology used across accounts. The roles work together on agents and evaluation, with accountability set by the scope of the problem.&lt;/p&gt;&lt;div class=&quot;content-conclusion&quot;&gt;&lt;p&gt;&lt;strong&gt;&lt;em&gt;PLEASE NOTE:&amp;nbsp;&lt;/em&gt;&lt;/strong&gt;&lt;em&gt;Our policy requires a 90-day waiting period before reconsidering candidates for the same role. This allows us to ensure a fair and thorough evaluation of all applicants.&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;strong&gt;About Us:&lt;/strong&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;At Scale, our mission is to develop reliable AI systems for the world&#39;s most important decisions. Our products provide the high-quality data and full-stack technologies that power the world&#39;s leading models, and help enterprises and governments build, deploy, and oversee AI applications that deliver real impact. We work closely with industry leaders like Meta, &lt;/em&gt;&lt;em&gt;Ernst&lt;/em&gt;&lt;em&gt; &lt;/em&gt;&lt;em&gt;&amp;amp;&lt;/em&gt;&lt;em&gt; Young, Mayo Clinic, Time Inc., the Government of Qatar, and U.S. government agencies including the Army and Air Force. We are expanding our team to accelerate the development of AI applications.&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;We believe that everyone should be able to bring their whole selves to work, which is why we are proud to be an inclusive and equal opportunity workplace. We are committed to equal employment opportunity regardless of race, color, ancestry, religion, sex, national origin, sexual orientation, age, citizenship, marital status, disability status, gender identity or Veteran status.&amp;nbsp;&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;We are committed to working with and providing reasonable accommodations to applicants with physical and mental disabilities. If you need assistance and/or a reasonable accommodation in the application or recruiting process due to a disability, please contact us at accommodations@scale.com. Please see the United States Department of Labor&#39;s &lt;/em&gt;&lt;a href=&quot;https://www.eeoc.gov/sites/default/files/2023-06/22-088_EEOC_KnowYourRights6.12ScreenRdr.pdf&quot;&gt;&lt;em&gt;Know Your Rights poster&lt;/em&gt;&lt;/a&gt;&lt;em&gt; for additional information.&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;We comply with the United States Department of Labor&#39;s &lt;/em&gt;&lt;em&gt;Pay Transparency provision&lt;/em&gt;&lt;em&gt;.&amp;nbsp;&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;&lt;strong&gt;PLEASE NOTE: &lt;/strong&gt;We collect, retain and use personal data for our professional business purposes, including notifying you of job opportunities that may be of interest and sharing with our affiliates. We limit the personal data we collect to that which we believe is appropriate and necessary to manage applicants’ needs, provide our services, and comply with applicable laws. Any information we collect in connection with your application will be treated in accordance with our internal policies and programs designed to protect personal data. Please see our &lt;a href=&quot;https://scale.com/legal/privacy&quot; target=&quot;_blank&quot;&gt;privacy policy&lt;/a&gt; for additional information.&lt;/em&gt;&lt;/p&gt;&lt;/div&gt;",
+   "departments": [
+    {
+     "id": 4140827005,
+     "name": "GPS Engineering",
+     "child_ids": [],
+     "parent_id": 4136577005
+    }
+   ],
+   "offices": [
+    {
+     "id": 4067265005,
+     "name": "Kuwait City, Kuwait",
+     "location": null,
+     "child_ids": [],
+     "parent_id": 4047611005
+    }
+   ],
+   "ai_disclaimer": null,
+   "include_ai_disclaimer": false,
+   "ai_opt_out_request_url": "http://app5.greenhouse.io/ai_opt_out_request/job_post/4751149005/ai_opt_out"
+  },
+  {
+   "absolute_url": "https://job-boards.greenhouse.io/scaleai/jobs/4753839005",
+   "data_compliance": [
+    {
+     "type": "gdpr",
+     "requires_consent": false,
+     "requires_processing_consent": false,
+     "requires_retention_consent": false,
+     "retention_period": null,
+     "demographic_data_consent_applies": false
+    }
+   ],
+   "internal_job_id": 4463594005,
+   "location": {
+    "name": "Colorado Springs, CO; Dayton, OH; Tampa, FL; Washington, DC"
+   },
+   "metadata": [
+    {
+     "id": 7904378005,
+     "name": "Domain",
+     "value": null,
+     "value_type": "multi_select"
+    },
+    {
+     "id": 9832886005,
+     "name": "External Department",
+     "value": "Public Sector",
+     "value_type": "single_select"
+    }
+   ],
+   "id": 4753839005,
+   "updated_at": "2026-11-18T19:40:55-05:00",
+   "requisition_id": "GH-2433",
+   "title": "Account Executive, Air Force",
+   "pay_input_ranges": [
+    {
+     "min_cents": 20320000,
+     "max_cents": 25400000,
+     "currency_type": "USD",
+     "title": "Please reference the job posting's subtitle for where this position will be located. For pay transparency purposes, the base salary range for this full-time position in the locations of Washington DC and Colorado is:",
+     "blurb": "<p><em>Compensation packages at Scale for eligible roles include base salary, equity, and benefits. The range displayed on each job posting reflects the minimum and maximum target for new hire salaries for the position and may be inclusive of several career levels at Scale; it will be determined during the interview process based on work location and additional factors, including job-related skills, experience, qualifications, interview performance, and relevant education or training. Scale employees in eligible roles are also granted equity based compensation, subject to Board of Director approval. Your recruiter can share more about the specific salary range for your preferred location during the hiring process, and confirm whether the hired role will be eligible for equity grant. You'll also receive benefits including, but not limited to: comprehensive health, dental and vision coverage, retirement benefits, a learning and development stipend, and generous PTO. Additionally, this role may be eligible for additional benefits such as a commuter stipend.</em></p>"
+    },
+    {
+     "min_cents": 20320000,
+     "max_cents": 25400000,
+     "currency_type": "USD",
+     "title": "Please reference the job posting's subtitle for where this position will be located. For pay transparency purposes, the base salary range for this full-time position in the locations of Dayton, OH is:",
+     "blurb": "<p><em>Compensation packages at Scale for eligible roles include base salary, equity, and benefits. The range displayed on each job posting reflects the minimum and maximum target for new hire salaries for the position and may be inclusive of several career levels at Scale; it will be determined during the interview process based on work location and additional factors, including job-related skills, experience, qualifications, interview performance, and relevant education or training. Scale employees in eligible roles are also granted equity based compensation, subject to Board of Director approval. Your recruiter can share more about the specific salary range for your preferred location during the hiring process, and confirm whether the hired role will be eligible for equity grant. You'll also receive benefits including, but not limited to: comprehensive health, dental and vision coverage, retirement benefits, a learning and development stipend, and generous PTO. Additionally, this role may be eligible for additional benefits such as a commuter stipend.</em></p>"
+    }
+   ],
+   "company_name": "Scale AI",
+   "first_published": "2026-11-13T12:36:34-05:00",
+   "language": "en",
+   "application_deadline": null,
+   "content": "&lt;p&gt;Scale is building AI for the world&#39;s most important decisions. From the front lines of national defense to the core of global enterprise, we provide the data engine and agentic infrastructure that powers the next generation of American and allied interests.&lt;/p&gt;\n&lt;h2&gt;&lt;strong&gt;The Role&lt;/strong&gt;&lt;/h2&gt;\n&lt;p&gt;As an Account Executive (AE) supporting the Air Force, you will bridge the gap between cutting-edge AI research and mission-critical production in the Air Force domain. You will lead the charge in deploying agentic AI, meaning autonomous, reasoning systems, into operational workflows.&lt;/p&gt;\n&lt;p&gt;We are looking for an executive account leader who understands that winning at the Air Force is not about a successful six-month prototype. It is about getting into program budgets. Scale already has proven programs across the Department of War (DoW) and in Air-Force-adjacent work. Your mandate is to take what works, bring it to your buying centers, and convert it into funded, multi-year Air-Force business.&lt;/p&gt;\n&lt;p&gt;This is an individual contributor role with heavy leadership expectations. You are the CEO of your territory: one accountable owner for the customer and the commercial result.&lt;/p&gt;\n&lt;h2&gt;&lt;strong&gt;Responsibilities&lt;/strong&gt;&lt;/h2&gt;\n&lt;ul&gt;\n&lt;li&gt;&lt;strong&gt;Own the territory and the number.&lt;/strong&gt; Carry and exceed an annual bookings target tied to your territory. You own the full lifecycle: identifying opportunity, shaping requirements, converting to a funded award, and expanding. You build and maintain a qualified pipeline of at least 3x your target.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Replicate what is proven.&lt;/strong&gt; Bring proven Scale offers to new Air Force buying centers instead of starting custom pilots. You qualify hard: we pursue work that expands or connects an existing program, or that has a clear funding path.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Turn proof into programs.&lt;/strong&gt; Secure executive sponsorship and programmed funding (POM, program-office, and production vehicles) so prototypes survive the valley of death and become deployed capability.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Tactical execution.&lt;/strong&gt; You don&#39;t just delegate. You personally draft white papers and OTA responses, lead complex proposal development, architect deal structures, and navigate the nuances of defense acquisition.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Renewal, expansion, and growth.&lt;/strong&gt; Own the long-term account strategy across the Air Force. Defend renewals, maintain executive relationships, identify the next use case, and secure follow-on funding that turns a single deployment into an enterprise standard.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Partner with delivery.&lt;/strong&gt; Delivery owns execution; you own the commercial relationship. You stay close to mission outcomes and customer health, and you surface risk early, working with Engagement Managers, Technical PMs, Engineers, Product, and Customer Success.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Direct agentic solutioning.&lt;/strong&gt; Work with your Solutions Engineer and operators to co-design agentic AI workflows. You translate a warfighter&#39;s mission problem into a specific technical requirement our engineers can build against.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;SI and prime orchestration.&lt;/strong&gt; With Scale&#39;s Partner Managers, negotiate with Tier 1 systems integrators and primes so Scale is the agentic AI engine inside their larger programs. You are the lead negotiator on subcontracting and teaming agreements.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Team selling.&lt;/strong&gt; Work with Capture, who shape demand ahead of you, and with peer AEs in adjacent territories. You deconflict before engaging an account a peer owns.&lt;/li&gt;\n&lt;/ul&gt;\n&lt;h2&gt;&lt;strong&gt;Requirements&lt;/strong&gt;&lt;/h2&gt;\n&lt;ul&gt;\n&lt;li&gt;&lt;strong&gt;Experience:&lt;/strong&gt; 7+ years across Air Force operations, government acquisitions, complex enterprise IT sales, or defense business development. Time in uniform or as a government civilian in the Air Force counts heavily.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Proven track record:&lt;/strong&gt; You have closed and implemented multi-year deals and know how to get a line item into the budget.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Domain expertise:&lt;/strong&gt; Deep understanding of the Air Force&#39;s modernization priorities and where AI/ML, computer vision, and autonomy apply.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Valley of Death navigator:&lt;/strong&gt; Demonstrated ability to move technology from &quot;cool demo&quot; to &quot;deployed capability&quot; inside a major PEO or program office.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Strategic network:&lt;/strong&gt; Existing relationships across HAF, AFLCMC, PEOs, and DAF CDAO, plus relationships at the major primes and integrators.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Clearance:&lt;/strong&gt; Active TS/SCI is strongly desired; active Secret at a minimum.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Education:&lt;/strong&gt; BS/BA required; technical degree or MBA preferred.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Geography:&lt;/strong&gt; Washington, DC, Colorado Springs, CO, and Dayton, OH, with the ability to work on-site or with the customer three days a week.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Travel:&lt;/strong&gt; Ability to travel at least 30% of the time.&lt;/li&gt;\n&lt;/ul&gt;\n&lt;h2&gt;&lt;strong&gt;Who You Are&lt;/strong&gt;&lt;/h2&gt;\n&lt;ul&gt;\n&lt;li&gt;&lt;strong&gt;Mission-driven:&lt;/strong&gt; You believe whoever wins in AI wins the next century, and you want that to be the United States and its allies.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Relentless:&lt;/strong&gt; You thrive in the long game of defense procurement. Bureaucracy doesn&#39;t discourage you; you see it as a puzzle to be solved.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Adaptive:&lt;/strong&gt; You can operate in the high-velocity environment of a fast-growing company while keeping the polish required in front of a general officer.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;The closer-operator:&lt;/strong&gt; You have the executive presence to brief a PEO and the stamina to spend 10 hours in a SCIF on a proposal response.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Radically accountable:&lt;/strong&gt; You don&#39;t wait for a marketing lead or a BD specialist to hand you a deal. You build your own funnel, navigate the &quot;no&#39;s,&quot; and find the creative path to &quot;yes.&quot;&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Technically credible:&lt;/strong&gt; You aren&#39;t a software engineer, but you can explain the difference between RAG and agentic reasoning to a skeptical technical evaluator.&lt;/li&gt;\n&lt;/ul&gt;&lt;div class=&quot;content-pay-transparency&quot;&gt;&lt;div class=&quot;pay-input&quot;&gt;&lt;div class=&quot;description&quot;&gt;&lt;p&gt;&lt;em&gt;Compensation packages at Scale for eligible roles include base salary, equity, and benefits. The range displayed on each job posting reflects the minimum and maximum target for new hire salaries for the position and may be inclusive of several career levels at Scale; it will be determined during the interview process based on work location and additional factors, including job-related skills, experience, qualifications, interview performance, and relevant education or training. Scale employees in eligible roles are also granted equity based compensation, subject to Board of Director approval. Your recruiter can share more about the specific salary range for your preferred location during the hiring process, and confirm whether the hired role will be eligible for equity grant. You&#39;ll also receive benefits including, but not limited to: comprehensive health, dental and vision coverage, retirement benefits, a learning and development stipend, and generous PTO. Additionally, this role may be eligible for additional benefits such as a commuter stipend.&lt;/em&gt;&lt;/p&gt;&lt;/div&gt;&lt;div class=&quot;title&quot;&gt;Please reference the job posting&#39;s subtitle for where this position will be located. For pay transparency purposes, the base salary range for this full-time position in the locations of Washington DC and Colorado is:&lt;/div&gt;&lt;div class=&quot;pay-range&quot;&gt;&lt;span&gt;$203,200&lt;/span&gt;&lt;span class=&quot;divider&quot;&gt;&amp;mdash;&lt;/span&gt;&lt;span&gt;$254,000 USD&lt;/span&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class=&quot;pay-input&quot;&gt;&lt;div class=&quot;description&quot;&gt;&lt;p&gt;&lt;em&gt;Compensation packages at Scale for eligible roles include base salary, equity, and benefits. The range displayed on each job posting reflects the minimum and maximum target for new hire salaries for the position and may be inclusive of several career levels at Scale; it will be determined during the interview process based on work location and additional factors, including job-related skills, experience, qualifications, interview performance, and relevant education or training. Scale employees in eligible roles are also granted equity based compensation, subject to Board of Director approval. Your recruiter can share more about the specific salary range for your preferred location during the hiring process, and confirm whether the hired role will be eligible for equity grant. You&#39;ll also receive benefits including, but not limited to: comprehensive health, dental and vision coverage, retirement benefits, a learning and development stipend, and generous PTO. Additionally, this role may be eligible for additional benefits such as a commuter stipend.&lt;/em&gt;&lt;/p&gt;&lt;/div&gt;&lt;div class=&quot;title&quot;&gt;Please reference the job posting&#39;s subtitle for where this position will be located. For pay transparency purposes, the base salary range for this full-time position in the locations of Dayton, OH is:&lt;/div&gt;&lt;div class=&quot;pay-range&quot;&gt;&lt;span&gt;$203,200&lt;/span&gt;&lt;span class=&quot;divider&quot;&gt;&amp;mdash;&lt;/span&gt;&lt;span&gt;$254,000 USD&lt;/span&gt;&lt;/div&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class=&quot;content-conclusion&quot;&gt;&lt;p&gt;&lt;strong&gt;&lt;em&gt;PLEASE NOTE:&amp;nbsp;&lt;/em&gt;&lt;/strong&gt;&lt;em&gt;Our policy requires a 90-day waiting period before reconsidering candidates for the same role. This allows us to ensure a fair and thorough evaluation of all applicants.&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;strong&gt;About Us:&lt;/strong&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;At Scale, our mission is to develop reliable AI systems for the world&#39;s most important decisions. Our products provide the high-quality data and full-stack technologies that power the world&#39;s leading models, and help enterprises and governments build, deploy, and oversee AI applications that deliver real impact. We work closely with industry leaders like Meta, &lt;/em&gt;&lt;em&gt;Ernst&lt;/em&gt;&lt;em&gt; &lt;/em&gt;&lt;em&gt;&amp;amp;&lt;/em&gt;&lt;em&gt; Young, Mayo Clinic, Time Inc., the Government of Qatar, and U.S. government agencies including the Army and Air Force. We are expanding our team to accelerate the development of AI applications.&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;We believe that everyone should be able to bring their whole selves to work, which is why we are proud to be an inclusive and equal opportunity workplace. We are committed to equal employment opportunity regardless of race, color, ancestry, religion, sex, national origin, sexual orientation, age, citizenship, marital status, disability status, gender identity or Veteran status.&amp;nbsp;&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;We are committed to working with and providing reasonable accommodations to applicants with physical and mental disabilities. If you need assistance and/or a reasonable accommodation in the application or recruiting process due to a disability, please contact us at accommodations@scale.com. Please see the United States Department of Labor&#39;s &lt;/em&gt;&lt;a href=&quot;https://www.eeoc.gov/sites/default/files/2023-06/22-088_EEOC_KnowYourRights6.12ScreenRdr.pdf&quot;&gt;&lt;em&gt;Know Your Rights poster&lt;/em&gt;&lt;/a&gt;&lt;em&gt; for additional information.&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;We comply with the United States Department of Labor&#39;s &lt;/em&gt;&lt;em&gt;Pay Transparency provision&lt;/em&gt;&lt;em&gt;.&amp;nbsp;&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;&lt;strong&gt;PLEASE NOTE: &lt;/strong&gt;We collect, retain and use personal data for our professional business purposes, including notifying you of job opportunities that may be of interest and sharing with our affiliates. We limit the personal data we collect to that which we believe is appropriate and necessary to manage applicants’ needs, provide our services, and comply with applicable laws. Any information we collect in connection with your application will be treated in accordance with our internal policies and programs designed to protect personal data. Please see our &lt;a href=&quot;https://scale.com/legal/privacy&quot; target=&quot;_blank&quot;&gt;privacy policy&lt;/a&gt; for additional information.&lt;/em&gt;&lt;/p&gt;&lt;/div&gt;",
+   "departments": [
+    {
+     "id": 4003434005,
+     "name": "Public Sector",
+     "child_ids": [
+      4183627005,
+      4183628005,
+      4146660005,
+      4136578005
+     ],
+     "parent_id": 4039991005
+    }
+   ],
+   "offices": [
+    {
+     "id": 4001481005,
+     "name": "Washington, DC",
+     "location": "Washington, District of Columbia, United States",
+     "child_ids": [],
+     "parent_id": 4019441005
+    }
+   ],
+   "ai_disclaimer": null,
+   "include_ai_disclaimer": false,
+   "ai_opt_out_request_url": "http://app5.greenhouse.io/ai_opt_out_request/job_post/4753839005/ai_opt_out"
+  },
+  {
+   "absolute_url": "https://job-boards.greenhouse.io/scaleai/jobs/4758377005",
+   "data_compliance": [
+    {
+     "type": "gdpr",
+     "requires_consent": false,
+     "requires_processing_consent": false,
+     "requires_retention_consent": false,
+     "retention_period": null,
+     "demographic_data_consent_applies": false
+    }
+   ],
+   "internal_job_id": 4465126005,
+   "location": {
+    "name": "San Francisco, CA"
+   },
+   "metadata": [
+    {
+     "id": 7904378005,
+     "name": "Domain",
+     "value": null,
+     "value_type": "multi_select"
+    },
+    {
+     "id": 9832886005,
+     "name": "External Department",
+     "value": "Engineering",
+     "value_type": "single_select"
+    }
+   ],
+   "id": 4758377005,
+   "updated_at": "2026-12-01T11:32:31-05:00",
+   "requisition_id": "GH-2446",
+   "title": "Senior Quality Software Engineer, Agentic Applications ",
+   "pay_input_ranges": [
+    {
+     "min_cents": 21600000,
+     "max_cents": 27000000,
+     "currency_type": "USD",
+     "title": "Please reference the job posting's subtitle for where this position will be located. For pay transparency purposes, the base salary range for this full-time position in the locations of San Francisco, New York, Seattle is:",
+     "blurb": "<p><em>Compensation packages at Scale for eligible roles include base salary, equity, and benefits. The range displayed on each job posting reflects the minimum and maximum target for new hire salaries for the position and may be inclusive of several career levels at Scale; it will be determined during the interview process based on work location and additional factors, including job-related skills, experience, qualifications, interview performance, and relevant education or training. Scale employees in eligible roles are also granted equity based compensation, subject to Board of Director approval. Your recruiter can share more about the specific salary range for your preferred location during the hiring process, and confirm whether the hired role will be eligible for equity grant. You'll also receive benefits including, but not limited to: comprehensive health, dental and vision coverage, retirement benefits, a learning and development stipend, and generous PTO. Additionally, this role may be eligible for additional benefits such as a commuter stipend.</em></p>"
+    }
+   ],
+   "company_name": "Scale AI",
+   "first_published": "2026-12-01T11:32:31-05:00",
+   "language": "en",
+   "application_deadline": null,
+   "content": "&lt;h2&gt;About the role&lt;/h2&gt;\n&lt;p&gt;Scale AI is building AI agents that plan, reason, call tools and take real actions on behalf of our users. Agents fail in ways traditional software doesn&#39;t: outputs are non-deterministic, a small prompt or model change can quietly shift behavior, and a single bad tool call can have real consequences. We&#39;re looking for an Agentic Application Quality Software Engineer to define what &quot;working correctly&quot; means for our agents and to build the systems that prove it, release after release.&lt;/p&gt;\n&lt;p&gt;But the agent is only part of the picture. We&#39;re building full applications, with APIs, services, data and user interfaces around the agent, and every layer needs the same rigorous testing as any production software: functional, API, integration, end-to-end, load and performance testing. This role owns both: classic application quality and the new challenges agents bring.&lt;/p&gt;\n&lt;p&gt;You&#39;ll sit on the Enterprise team, partnering closely with AI/ML engineers, platform engineers and product managers. You&#39;ll own the evaluation and testing strategy for our agentic features, from offline eval suites through to production and release management. This is a builder role at heart: rather than running tests by hand, you&#39;ll design and build the tools, frameworks and infrastructure that make functional and regression testing automatic, repeatable and easy for the whole team to use. It isn&#39;t a customer-facing deployment role; instead, you&#39;ll build the internal testing platform that our engineers and forward deployed teams rely on.&lt;/p&gt;\n&lt;p&gt;&lt;strong&gt;Location:&lt;/strong&gt; San Francisco, CA&lt;br&gt;&lt;strong&gt;Level:&lt;/strong&gt; Senior&lt;/p&gt;\n&lt;h2&gt;What you&#39;ll do&lt;/h2&gt;\n&lt;ul&gt;\n&lt;li&gt;&lt;strong&gt;Build our test tooling.&lt;/strong&gt; Design, build and maintain internal frameworks for functional, regression and performance testing, treating test infrastructure as a product for our engineers and keeping it fast, reliable and low on flaky tests.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Test the whole application.&lt;/strong&gt; Cover the traditional testing an agent-powered product still needs: functional and end-to-end testing of user flows, API testing (contracts, schemas, authentication, error handling and edge cases), integration testing across services, and load, stress and performance testing.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Own agent quality.&lt;/strong&gt; Build automated evaluation pipelines (golden datasets, scenario suites, LLM-as-judge graders, simulated environments and mock tools) that test the full agent loop, and track metrics such as task success, tool-call accuracy, groundedness, latency and cost.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Test at scale in the cloud.&lt;/strong&gt; Build and run test environments and pipelines on [AWS / Google Cloud / Azure], including realistic load and scale testing of the full application, its APIs and the agents inside it.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Test for safety.&lt;/strong&gt; Run adversarial testing for prompt injection, jailbreaks, data leakage and unsafe or irreversible actions.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Own releases.&lt;/strong&gt; Gate releases on test and eval results so prompt, model and tool changes are caught before users see them, and run the release process for agentic features.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Close the loop.&lt;/strong&gt; Monitor agent behavior in production, and turn incidents, traces and issues reported by forward deployed teams into automated regression tests.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Shift quality left.&lt;/strong&gt; Join design reviews early to advise on testability, and help engineers write better tests and evals for their own features.&lt;/li&gt;\n&lt;/ul&gt;\n&lt;h2&gt;What you&#39;ll bring&lt;/h2&gt;\n&lt;ul&gt;\n&lt;li&gt;6+ years in quality engineering, SDET or test automation, with strong coding skills in Python and/or TypeScript and a deep understanding of how web, API and backend applications are built and tested (functional, API, integration, end-to-end, regression, load and performance).&lt;/li&gt;\n&lt;li&gt;Hands-on experience with API and load testing, using tools such as Postman, REST Assured, Pact, k6, Locust, JMeter or Gatling.&lt;/li&gt;\n&lt;li&gt;A proven track record of building testing tools that other engineers adopted, such as test frameworks, harnesses, regression suites or reporting dashboards, integrated into CI/CD.&lt;/li&gt;\n&lt;li&gt;Hands-on experience bringing applications into AWS, Google Cloud or Azure, including containers, infrastructure as code and secure enterprise environments (VPCs, IAM, private endpoints).&lt;/li&gt;\n&lt;li&gt;Experience testing LLM-based applications such as RAG systems, copilots or agents, and a solid understanding of tool calling, retrieval and common agent failure modes.&lt;/li&gt;\n&lt;li&gt;Experience building evaluations for non-deterministic systems, with comfort around sampling, variance and statistical significance.&lt;/li&gt;\n&lt;li&gt;Strong debugging, SQL and data validation skills, and the ability to read traces and logs to find root causes.&lt;/li&gt;\n&lt;li&gt;Clear written communication, including explaining quality risks and tradeoffs to technical and non-technical stakeholders.&lt;/li&gt;\n&lt;/ul&gt;\n&lt;h2&gt;Nice to have&lt;/h2&gt;\n&lt;ul&gt;\n&lt;li&gt;Experience with eval and observability tooling such as LangSmith, Braintrust, Promptfoo, Arize/Phoenix, OpenAI Evals, DeepEval or Ragas, or having built equivalents in-house.&lt;/li&gt;\n&lt;li&gt;Familiarity with agent frameworks (e.g. LangGraph, CrewAI, AutoGen, OpenAI Agents SDK, Claude Agent SDK) and experience building custom tooling on agent platforms, such as MCP servers and Claude Code skills and hooks.&lt;/li&gt;\n&lt;li&gt;Background in AI red teaming, security testing or responsible AI practices.&lt;/li&gt;\n&lt;li&gt;Experience with browser or computer-use automation (Playwright, Selenium) for testing agents that operate UIs.&lt;/li&gt;\n&lt;li&gt;An associate or professional-level cloud certification from AWS, Google Cloud or Azure.&lt;/li&gt;\n&lt;li&gt;[If relevant] Experience working within regulated quality systems such as GxP, SOC 2 or FedRAMP.&lt;/li&gt;\n&lt;/ul&gt;\n&lt;h2&gt;&amp;nbsp;&lt;/h2&gt;&lt;div class=&quot;content-pay-transparency&quot;&gt;&lt;div class=&quot;pay-input&quot;&gt;&lt;div class=&quot;description&quot;&gt;&lt;p&gt;&lt;em&gt;Compensation packages at Scale for eligible roles include base salary, equity, and benefits. The range displayed on each job posting reflects the minimum and maximum target for new hire salaries for the position and may be inclusive of several career levels at Scale; it will be determined during the interview process based on work location and additional factors, including job-related skills, experience, qualifications, interview performance, and relevant education or training. Scale employees in eligible roles are also granted equity based compensation, subject to Board of Director approval. Your recruiter can share more about the specific salary range for your preferred location during the hiring process, and confirm whether the hired role will be eligible for equity grant. You&#39;ll also receive benefits including, but not limited to: comprehensive health, dental and vision coverage, retirement benefits, a learning and development stipend, and generous PTO. Additionally, this role may be eligible for additional benefits such as a commuter stipend.&lt;/em&gt;&lt;/p&gt;&lt;/div&gt;&lt;div class=&quot;title&quot;&gt;Please reference the job posting&#39;s subtitle for where this position will be located. For pay transparency purposes, the base salary range for this full-time position in the locations of San Francisco, New York, Seattle is:&lt;/div&gt;&lt;div class=&quot;pay-range&quot;&gt;&lt;span&gt;$216,000&lt;/span&gt;&lt;span class=&quot;divider&quot;&gt;&amp;mdash;&lt;/span&gt;&lt;span&gt;$270,000 USD&lt;/span&gt;&lt;/div&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class=&quot;content-conclusion&quot;&gt;&lt;p&gt;&lt;strong&gt;&lt;em&gt;PLEASE NOTE:&amp;nbsp;&lt;/em&gt;&lt;/strong&gt;&lt;em&gt;Our policy requires a 90-day waiting period before reconsidering candidates for the same role. This allows us to ensure a fair and thorough evaluation of all applicants.&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;strong&gt;About Us:&lt;/strong&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;At Scale, our mission is to develop reliable AI systems for the world&#39;s most important decisions. Our products provide the high-quality data and full-stack technologies that power the world&#39;s leading models, and help enterprises and governments build, deploy, and oversee AI applications that deliver real impact. We work closely with industry leaders like Meta, &lt;/em&gt;&lt;em&gt;Ernst&lt;/em&gt;&lt;em&gt; &lt;/em&gt;&lt;em&gt;&amp;amp;&lt;/em&gt;&lt;em&gt; Young, Mayo Clinic, Time Inc., the Government of Qatar, and U.S. government agencies including the Army and Air Force. We are expanding our team to accelerate the development of AI applications.&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;We believe that everyone should be able to bring their whole selves to work, which is why we are proud to be an inclusive and equal opportunity workplace. We are committed to equal employment opportunity regardless of race, color, ancestry, religion, sex, national origin, sexual orientation, age, citizenship, marital status, disability status, gender identity or Veteran status.&amp;nbsp;&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;We are committed to working with and providing reasonable accommodations to applicants with physical and mental disabilities. If you need assistance and/or a reasonable accommodation in the application or recruiting process due to a disability, please contact us at accommodations@scale.com. Please see the United States Department of Labor&#39;s &lt;/em&gt;&lt;a href=&quot;https://www.eeoc.gov/sites/default/files/2023-06/22-088_EEOC_KnowYourRights6.12ScreenRdr.pdf&quot;&gt;&lt;em&gt;Know Your Rights poster&lt;/em&gt;&lt;/a&gt;&lt;em&gt; for additional information.&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;We comply with the United States Department of Labor&#39;s &lt;/em&gt;&lt;em&gt;Pay Transparency provision&lt;/em&gt;&lt;em&gt;.&amp;nbsp;&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;&lt;strong&gt;PLEASE NOTE: &lt;/strong&gt;We collect, retain and use personal data for our professional business purposes, including notifying you of job opportunities that may be of interest and sharing with our affiliates. We limit the personal data we collect to that which we believe is appropriate and necessary to manage applicants’ needs, provide our services, and comply with applicable laws. Any information we collect in connection with your application will be treated in accordance with our internal policies and programs designed to protect personal data. Please see our &lt;a href=&quot;https://scale.com/legal/privacy&quot; target=&quot;_blank&quot;&gt;privacy policy&lt;/a&gt; for additional information.&lt;/em&gt;&lt;/p&gt;&lt;/div&gt;",
+   "departments": [
+    {
+     "id": 4140829005,
+     "name": "Enterprise Engineering",
+     "child_ids": [],
+     "parent_id": 4005958005
+    }
+   ],
+   "offices": [
+    {
+     "id": 4001480005,
+     "name": "San Francisco, CA",
+     "location": "San Francisco, California, United States",
+     "child_ids": [],
+     "parent_id": 4019441005
+    }
+   ],
+   "ai_disclaimer": null,
+   "include_ai_disclaimer": false,
+   "ai_opt_out_request_url": "http://app5.greenhouse.io/ai_opt_out_request/job_post/4758377005/ai_opt_out"
+  }
+ ],
+ "meta": {
+  "total": 3
+ }
+}
