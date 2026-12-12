@@ -50,9 +50,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # Scan with the latest stable Go: stdlib findings are judged against
+      # current patch releases, not the minimum version in go.mod. The shipped
+      # binary is built by the nix job with nixpkgs' Go either way.
       - uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f # v1.1.0
         with:
-          go-version-file: go.mod
+          go-version-input: stable
+          check-latest: true
           go-package: ./...
 
   nix:
