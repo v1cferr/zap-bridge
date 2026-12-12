@@ -1,0 +1,59 @@
+# career-intel configuration. Copy to ~/.config/career-intel/config.toml.
+# Every key is optional; the values below are the defaults unless a comment says otherwise.
+#
+# The path is not a command-line flag on purpose: an agent allowed to run `career-intel` by
+# command prefix cannot point the tool at a config of its own.
+
+# state_dir = "~/.local/state/career-intel"   # holds career.db; created 0700
+
+[profile]
+# A checkout of v1cferr/context. Notes are read from <context_path>/<career_subdir>/*.md.
+context_path = "~/Projects/GitHub/v1cferr/context"
+career_subdir = "knowledge/career"
+# Evidence from notes with another visibility is withheld from `match --audience group`.
+share_visibility = ["public", "shareable"]
+
+[fetch]
+# Careers pages whose schema.org JobPosting JSON-LD may be read. Exact hosts, or "*.example.com"
+# for subdomains. The public ATS APIs (Greenhouse, Lever, Ashby) are built in. LinkedIn is
+# refused even if listed here.
+careers_hosts = []
+min_interval_s = 1.0    # per host; values below 1.0 are raised to 1.0
+cache_ttl_s = 21600     # 6 hours
+negative_ttl_s = 86400  # how long a 404 is remembered
+timeout_s = 20.0
+
+# Target roles, most specific first. A posting gets the first category whose keyword appears
+# in its title as whole words. Defining this table replaces the built-in list.
+# [target_roles]
+# llm-engineering = ["llm", "generative ai", "genai", "prompt engineer"]
+# rag = ["rag", "retrieval"]
+# llmops = ["llmops", "mlops", "ml platform", "ai platform", "ai infrastructure"]
+# ai-systems-engineering = ["ai systems", "agent", "agentic", "inference", "ai engineer"]
+# ai-ml-engineering = ["machine learning engineer", "ml engineer", "applied ai"]
+
+# Requirement weights used by `match`.
+[weights]
+required = 3.0
+technology = 2.0
+nice_to_have = 1.0
+
+# Boards `career-intel refresh` follows. Target-role postings are stored; store_all keeps all.
+# [[boards]]
+# ats = "greenhouse"
+# org = "anthropic"
+#
+# [[boards]]
+# ats = "ashby"
+# org = "cohere"
+# company = "Cohere"   # display name, for sources that publish only the slug
+# store_all = false
+
+# Optional JobSpy source. It scrapes Indeed and Glassdoor outside their terms of use; the
+# owner accepted that trade-off for these two sites only. Needs the package built with
+# withJobSpy = true. LinkedIn and every other JobSpy backend stay unreachable.
+[jobspy]
+enabled = false
+sites = ["indeed", "glassdoor"]
+min_interval_s = 10.0   # between searches per site; values below 5 are raised to 5
+country = "brazil"      # Indeed country
