@@ -169,6 +169,10 @@ career-intel trends --months <n> --owner-chat
      is stored without a skill and does not count in the score. Leave `skill` out when the
      requirement maps to none.
    - Skip fields listed in `field_origins` as `source`: the API already published them.
+   - A value the posting denies is refused as `value_negated` ("No remote work is offered",
+     "não é uma vaga PJ"), and pay the posting states about another person ("the CEO earns")
+     as `salary_of_someone_else`. Both are read in the posting's own sentence, so a shorter
+     quote does not change the answer: the field is not published.
    - **A rejected item stays unpublished.** Read the `reason` code, and send it again only if
      the posting really says it and you quoted it badly. Never retry with a looser quote, a
      different value or a quote from another sentence, and never mention a rejected value in

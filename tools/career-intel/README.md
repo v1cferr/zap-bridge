@@ -163,7 +163,8 @@ posting's title or description (at least four characters, unless it is a whole l
 - **seniority**: from the title (`Senior Engineer`, `Engineering Lead`), or from a sentence
   that introduces the role with the job it qualifies (`hiring a Senior Backend Engineer`,
   `senior-level role`). `senior leadership`, `product managers`, `Chief of Staff`, `Lead
-  Generation Specialist` and `Intern Program Coordinator` state none.
+  Generation Specialist` and `Intern Program Coordinator` state none, and neither does a level
+  that belongs to someone else (`Assistant to the Senior Director`).
 - **location**: the value appears as whole words right after a location cue (`based in Lisbon`,
   `office in Porto`, `candidates in Brazil`); `based on Python` is not one. A short code such as
   `US` must be written exactly so.
@@ -173,11 +174,27 @@ posting's title or description (at least four characters, unless it is a whole l
   benefit, a cost, funding, revenue or headcount is refused, so `Annual bonus of $10,000` and
   `burn rate is $2M per year` are not salaries. A number has one reading, set by its
   separators (`150,000` is one hundred and fifty thousand, never 150). `min` is the first
-  amount, `max` the last, and the period must be stated in the same quote.
+  amount, `max` the last, and the period must be stated in the same quote. An amount the
+  posting states as what someone else is paid (`The CEO earns $500,000 per year`) is refused
+  as `salary_of_someone_else`.
 - **requirements**: the skill is kept only if the quote names its key or one of its aliases;
   otherwise the requirement is stored unmapped and does not count. Text the posting marks as
   optional (`a plus`, `nice to have`, `diferencial`, or a section header saying so) cannot be
   `required`, and the reverse.
+
+A value the posting negates is refused as `value_negated`: `No remote work is offered`, `this is
+not a contract role`, `no relocation to Lisbon`, `não é uma vaga PJ`, `sem trabalho remoto`. The
+check follows NegEx: a fixed list of English and Portuguese cues (`no`, `not`, `n't`, `never`,
+`without`, `rather than`, `não`, `sem`, `nem`, `nunca`) negates what follows within six words of
+the same clause, and `is not offered` or `não está disponível` negates what comes before. `but`,
+a colon, a dash or a comma that is not part of a list ends the clause, so `not a hybrid position,
+it is a remote role` still states remote. Look-alikes such as `not only` and `no later than`, and
+the Portuguese `no` of `no modelo híbrido`, are not cues.
+
+Negation, someone else's pay and someone else's level are read in the sentence of the posting
+the quote stands in, not in the quote, so quoting `remote work` out of `No remote work is
+offered` changes nothing. The check errs on the careful side: a value refused by mistake is
+reported as not published.
 
 A rejection carries a reason code, and the value stays `NULL`, reported as not published.
 
