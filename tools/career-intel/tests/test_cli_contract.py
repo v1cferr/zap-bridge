@@ -81,6 +81,27 @@ class ExternalTextIsNeverAnArgument(AppCase):
             self.assertEqual((code, trusted["error"]["code"]), (2, expected), stdin)
         self.assertEqual(self.transport.calls, [])
 
+    def test_the_extraction_example_of_the_skill_is_accepted(self) -> None:
+        # Review finding 4: the example quoted the title, which was not verifiable.
+        skill = SKILL.read_text(encoding="utf-8")
+        example = json.loads(
+            re.search(r"```json\n(\s*\{\s*\"fields\".*?)```", skill, re.S).group(1)
+        )
+        text = (
+            "About the role\nThis is a fully remote role, open to candidates based in Brazil. "
+            "It is a full-time position.\nRequirements\n- 5+ years of Python in production\n"
+            "- Experience building RAG pipelines\n- Kubernetes is a plus\n"
+            "Compensation: $150,000 - $200,000 per year\n"
+        )
+        request = {"company": "Acme", "title": "Senior Applied AI Engineer", "text": text}
+        _, stored, _ = self.raw_cli("ingest-text", stdin=json.dumps(request))
+        code, result, _ = self.raw_cli("extract", str(stored["job_id"]), stdin=json.dumps(example))
+        self.assertEqual((code, result["rejected"]), (0, []))
+        self.assertEqual(len(result["accepted"]), 8)
+        self.assertEqual(result["requirements_mapped"], 3)
+        _, shown, _ = self.raw_cli("show", str(stored["job_id"]), "--no-text")
+        self.assertEqual(shown["not_published"], [])
+
     def test_the_skill_never_puts_sender_text_in_a_command(self) -> None:
         skill = SKILL.read_text(encoding="utf-8")
         commands = re.findall(r"`(career-intel\s[^`]*)`", skill)

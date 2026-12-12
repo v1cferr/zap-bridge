@@ -152,13 +152,15 @@ Every other argument is an integer id or a fixed flag, as shown below.
      Lever or Ashby, from `source`), `jsonld` "página de carreiras", `sender_paste` "texto
      enviado", `screenshot` "screenshot enviado", `jobspy` "Indeed/Glassdoor via JobSpy".
    - Quote the job's own words for a gap when it helps. Do not paste the whole description.
-   - A group reply carries skill names, their status and the score, and nothing else about the
-     profile. That is all `career-intel match <job_id>` prints.
+   - A group reply carries skill names, their status and the score. `career-intel match
+     <job_id>` prints a level or an evidence line only for notes the owner marked shareable;
+     never add anything about the profile that it did not print.
 
 ## Group replies and the owner's chat
 
-`match`, `profile` and `trends` print the group view by default: no level, no evidence and no
-draft marker from the profile notes. The flag `--owner-chat` adds them:
+`match`, `profile` and `trends` print the group view by default: for a private note, the skill
+name and its status only, with no level, no evidence and no draft marker. The flag
+`--owner-chat` adds them for every note:
 
 - Use `--owner-chat` **only** when the run was started by the owner in the Orca chat and the
   answer is written to that chat (`career-intel match <job_id> --owner-chat`).
