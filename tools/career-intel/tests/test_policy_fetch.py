@@ -38,6 +38,36 @@ class CheckUrl(unittest.TestCase):
             self.code("https://www.linkedin.com/jobs/view/1", extra), "linkedin_refused"
         )
 
+    def test_lookalike_spellings_of_linkedin_are_linkedin(self) -> None:
+        # Review finding 11: IDNA resolves these to linkedin.com, so the deny list must too,
+        # even when a wildcard would otherwise allow them.
+        extra = ("*.example.com", "careers.example.com")
+        for url in (
+            "https://\uff4cinkedin.com/jobs/view/1",  # fullwidth l
+            "https://linkedin\u3002com/jobs/view/1",  # ideographic full stop
+            "https://www\uff0elinkedin\uff0ecom/jobs/view/1",
+            "https://WWW.LINKEDIN.COM./jobs/view/1",
+            "https://\uff2c\uff2e\uff2b\uff24.in/x",  # fullwidth LNKD
+        ):
+            self.assertEqual(self.code(url, extra), "linkedin_refused", url)
+            self.assertTrue(policy.is_denied_host(url.split("/")[2]), url)
+
+    def test_only_the_plain_ascii_spelling_of_a_host_is_fetched(self) -> None:
+        extra = ("careers.example.com",)
+        self.assertEqual(self.code("https://careers.ex\uff41mple.com/a", extra), "bad_url")
+        self.assertEqual(self.code("https://careers\u3002example\u3002com/a", extra), "bad_url")
+        self.assertEqual(self.code("https://b\u00fccher.example/a", extra), "bad_url")
+        self.assertEqual(
+            policy.check_url("https://CAREERS.example.com./a", extra), "careers.example.com"
+        )
+
+    def test_allowlist_entries_cannot_cover_a_tld_or_linkedin(self) -> None:
+        for entry in ("careers.example.com", "*.example.com", "*.jobs.example.co.uk"):
+            self.assertTrue(policy.valid_host_entry(entry), entry)
+        for entry in ("*.com", "*", "com", "*.linkedin.com", "www.linkedin.com", "a..b",
+                      "*.*.example.com", "b\u00fccher.example", ""):  # fmt: skip
+            self.assertFalse(policy.valid_host_entry(entry), entry)
+
     def test_hosts_off_the_allowlist_are_refused(self) -> None:
         for url in (
             "https://example.com/careers",
@@ -130,6 +160,21 @@ class FetcherPolicy(AppCase):
         loaded = config.load(type(self.tmp)(fh.name))
         self.assertEqual(loaded.min_interval_s, 1.0)
         self.assertGreaterEqual(loaded.jobspy_min_interval_s, 5.0)
+
+    def test_a_config_with_a_tld_wide_wildcard_is_refused(self) -> None:
+        import os
+        import tempfile
+
+        from career_intel import config
+        from career_intel.errors import UsageError
+
+        for hosts in ('["*.com"]', '["*.linkedin.com"]'):
+            with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as fh:
+                fh.write(f"[fetch]\ncareers_hosts = {hosts}\n")
+            self.addCleanup(os.unlink, fh.name)
+            with self.assertRaises(UsageError) as ctx:
+                config.load(type(self.tmp)(fh.name))
+            self.assertEqual(ctx.exception.code, "bad_config")
 
     def test_cache_serves_repeat_requests_without_the_network(self) -> None:
         first = self.app.fetcher.get(GH_JOB)
