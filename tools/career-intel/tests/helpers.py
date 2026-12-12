@@ -41,6 +41,25 @@ def recorded_routes() -> dict:
     }
 
 
+# Per command: positional request fields, and option -> request field.
+_TEXT_ARGS = {
+    "resolve": (["url"], {"--linkedin": "linkedin", "--company": "company"}),
+    "probe": ([], {"--company": "company", "--title": "title"}),
+    "board": (["ats", "org"], {"--query": "query", "--company": "company"}),
+    "ingest-text": (
+        [],
+        {
+            "--company": "company",
+            "--title": "title",
+            "--url": "url",
+            "--linkedin": "linkedin",
+            "--provenance": "provenance",
+        },
+    ),
+    "jobspy-search": ([], {"--site": "site", "--query": "query", "--location": "location"}),
+}
+
+
 class FakeClock:
     """Time only moves when something sleeps or a test advances it."""
 
@@ -103,7 +122,35 @@ class AppCase(unittest.TestCase):
         self.addCleanup(self.app.close)
 
     def run_cli(self, *argv: str, stdin: str = "") -> tuple[int, dict, dict]:
-        """Run the CLI in-process. Returns (exit code, trusted, untrusted)."""
+        """Run the CLI in-process. Returns (exit code, trusted, untrusted).
+
+        The CLI takes external text only as a JSON request on stdin. For readable tests,
+        text arguments written here in option style are moved into that request; the real
+        argv never carries them (see test_cli_contract for the interface itself).
+        """
+        command, rest = argv[0], list(argv[1:])
+        if command in _TEXT_ARGS:
+            positional, options = _TEXT_ARGS[command]
+            request: dict[str, str] = {}
+            flags: list[str] = []
+            names = list(positional)
+            while rest:
+                arg = rest.pop(0)
+                if arg in options:
+                    request[options[arg]] = rest.pop(0)
+                elif arg.startswith("--"):
+                    flags.append(arg)
+                    if arg in ("--limit", "--results", "--hours-old"):
+                        flags.append(rest.pop(0))
+                else:
+                    request[names.pop(0)] = arg
+            if command == "ingest-text":
+                request["text"] = stdin
+            stdin, rest = json.dumps(request), flags
+        return self.raw_cli(command, *rest, stdin=stdin)
+
+    def raw_cli(self, *argv: str, stdin: str = "") -> tuple[int, dict, dict]:
+        """Run the CLI with exactly this argv and stdin."""
         out = io.StringIO()
         with contextlib.redirect_stdout(out), _stdin(stdin):
             code = cli.main(list(argv), app=self.app)

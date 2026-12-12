@@ -90,9 +90,9 @@ def load(path: Path | None = None) -> Config:
         try:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except (tomllib.TOMLDecodeError, OSError) as exc:
-            raise UsageError(f"cannot read config {path}: {exc}", "bad_config") from exc
+            raise UsageError("bad_config", detail={"path": str(path), "error": str(exc)}) from exc
     elif os.environ.get("CAREER_INTEL_CONFIG"):
-        raise UsageError(f"config file {path} does not exist", "bad_config")
+        raise UsageError("bad_config", detail={"path": str(path), "error": "does not exist"})
 
     state_base = os.environ.get("XDG_STATE_HOME") or str(_home() / ".local" / "state")
     cfg = Config(
@@ -135,5 +135,5 @@ def load(path: Path | None = None) -> Config:
         cfg.jobspy_min_interval_s = max(5.0, float(jobspy.get("min_interval_s", 10.0)))
         cfg.jobspy_country = str(jobspy.get("country", cfg.jobspy_country))
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
-        raise UsageError(f"invalid config {path}: {exc!r}", "bad_config") from exc
+        raise UsageError("bad_config", detail={"path": str(path), "error": repr(exc)}) from exc
     return cfg

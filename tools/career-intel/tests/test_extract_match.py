@@ -244,7 +244,9 @@ class ProfileAndMatch(ExtractCase):
             {"kind": "nice_to_have", "skill": "terraform", "quote": "Familiarity with Terraform"},
             {"kind": "required", "quote": "open to candidates in Brazil"},
         ]})  # fmt: skip
-        code, trusted, untrusted = self.run_cli("match", self.job, "--audience", audience)
+        code, trusted, untrusted = self.run_cli(
+            "match", self.job, *(["--owner-chat"] if audience == "owner" else [])
+        )
         self.assertEqual(code, 0, trusted)
         return trusted, untrusted
 

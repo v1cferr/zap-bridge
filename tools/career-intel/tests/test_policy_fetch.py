@@ -168,7 +168,8 @@ class FetcherPolicy(AppCase):
         with self.assertRaises(UpstreamError) as ctx:
             self.app.fetcher.get(GH_JOB)
         self.assertEqual(ctx.exception.code, "rate_limited")
-        self.assertIn("Retry-After: 30", str(ctx.exception))
+        self.assertEqual(ctx.exception.trusted()["retry_after_s"], 30)
+        self.assertEqual(ctx.exception.trusted()["http_status"], 429)
         self.transport.routes[GH_JOB] = (503, {}, b"")
         with self.assertRaises(UpstreamError):
             self.app.fetcher.get(GH_JOB)

@@ -77,7 +77,7 @@ class App:
     def job_view(self, job_id: int, with_text: bool = False, **extra: Any) -> tuple[dict, dict]:
         job = self.conn.execute("SELECT * FROM v_jobs_all WHERE id = ?", (job_id,)).fetchone()
         if not job:
-            raise NotFoundError(f"no job with id {job_id}")
+            raise NotFoundError("not_found")
         origins = {
             r["field"]: r["origin"]
             for r in self.conn.execute(
@@ -152,23 +152,15 @@ class App:
 
         if target.kind in ATS:
             if not target.org or not target.job_id:
-                raise UsageError(
-                    f"this is a {target.kind} board, not a posting. List it with: "
-                    f"career-intel board {target.kind} {target.org or '<org>'}",
-                    "not_a_posting",
-                )
+                raise UsageError("not_a_posting")
             posting = self._fetch_ats_job(target)
         else:
             page = self.fetcher.get(target.url, accept="text/html,application/xhtml+xml")
             if page.status != 200:
-                raise NotFoundError(f"the careers page answered HTTP {page.status}", "page_gone")
+                raise NotFoundError("page_gone", http_status=page.status)
             found = jsonld.parse_page(page.final_url, page.text())
             if not found:
-                raise NotFoundError(
-                    "the page has no schema.org JobPosting JSON-LD. Ask the sender to paste "
-                    "the description or send a screenshot, then use ingest-text.",
-                    "no_jsonld",
-                )
+                raise NotFoundError("no_jsonld")
             posting = found[0]
 
         if company and not posting.company:
@@ -187,28 +179,22 @@ class App:
         single = module.job_url(target.org, target.job_id, target.region)
         result = self.fetcher.get(single or module.board_url(target.org, target.region))
         if result.status != 200:
-            raise NotFoundError(
-                f"{target.kind} has no posting {target.job_id} on board {target.org!r} "
-                f"(HTTP {result.status}): it may be closed or the link may be wrong.",
-                "posting_gone",
-            )
+            raise NotFoundError("posting_gone", http_status=result.status)
         posting = module.parse_job(target.org, target.job_id, result.text())
         if not posting:
-            raise NotFoundError(
-                f"{target.kind} board {target.org!r} no longer lists posting {target.job_id}",
-                "posting_gone",
-            )
+            raise NotFoundError("posting_gone")
         if not posting.title or not posting.description_text:
-            raise UpstreamError(f"{target.kind} returned a posting without title or description")
+            raise UpstreamError("malformed_response")
         return posting
 
     def _resolve_linkedin(self, target: urls.JobUrl, now: str, with_text: bool) -> tuple[dict, Any]:
         steps = [
             "Ask the sender, in one short message, for the company name and the job title, "
             "or for a screenshot / the pasted description.",
-            "With company and title: career-intel probe --company <name> --title <title>",
-            "With pasted or screenshot text: career-intel ingest-text --company <name> "
-            "--title <title> --linkedin <job id> (text on stdin)",
+            "With company and title: write them to a request file and run career-intel probe "
+            "with that file on stdin.",
+            "With pasted or screenshot text: write company, title, text and this LinkedIn "
+            "job id to a request file and run career-intel ingest-text with it on stdin.",
         ]
         if not target.job_id:
             return {
@@ -242,7 +228,7 @@ class App:
     def probe(self, company: str, title: str | None = None) -> tuple[dict, Any]:
         slugs = slug_candidates(company)
         if not slugs:
-            raise UsageError("company name is empty after normalization", "bad_company")
+            raise UsageError("bad_company")
         key = norm_name(company)
         local = []
         for row in self.conn.execute(
@@ -307,21 +293,24 @@ class App:
         trusted = {
             "ok": True,
             "status": "found" if boards else "not_found",
-            "boards": boards,
+            "boards_found": len(boards),
             "candidates_listed": len(candidates),
             "local_matches": len(local),
             "needs_confirmation": bool(boards) and bool(reasons),
             "confirmation_reasons": reasons if boards else [],
-            "errors": errors,
+            "source_errors": len(errors),
             "next_step": (
-                "Confirm the company and posting with the sender, then run: career-intel "
-                "resolve <resolve_with>" if boards and reasons
-                else "Run: career-intel resolve <resolve_with> for the single candidate" if boards
+                "Confirm the company and posting with the sender, then resolve the chosen "
+                "candidate's resolve_with URL." if boards and reasons
+                else "Resolve the top candidate's resolve_with URL." if boards
                 else "No public Greenhouse, Lever or Ashby board matches. Ask the sender for "
                      "the careers page link, a paste or a screenshot."
             ),
         }  # fmt: skip
-        return trusted, {"candidates": candidates, "local_matches": local[:5]}
+        return trusted, {
+            "boards": boards, "candidates": candidates, "local_matches": local[:5],
+            "source_errors": errors,
+        }  # fmt: skip
 
     # ---- boards ------------------------------------------------------------------------
 
@@ -330,11 +319,10 @@ class App:
               limit: int = 40) -> tuple[dict, Any]:  # fmt: skip
         ats = ats.lower()
         if ats not in ATS:
-            raise UsageError(f"unknown ATS {ats!r}: use {', '.join(ATS)}", "bad_ats")
+            raise UsageError("bad_ats")
         result = self.fetcher.get(ATS[ats].board_url(org))
         if result.status != 200:
-            raise NotFoundError(f"no public {ats} board for {org!r} (HTTP {result.status})",
-                                "board_not_found")  # fmt: skip
+            raise NotFoundError("board_not_found", http_status=result.status)  # fmt: skip
         postings = ATS[ats].parse_board(org, result.text())
         now = self.now()
         needle = norm_name(query) if query else None
@@ -380,27 +368,29 @@ class App:
             for p in shown[:limit]
         ]
         trusted = {
-            "ok": True, "ats": ats, "org": org, "from_cache": result.from_cache,
+            "ok": True, "ats": ats, "from_cache": result.from_cache,
             "postings_listed": len(postings), "matching": len(shown), "shown": len(listing),
             "priority_postings": sum(
                 1 for p in postings if store.priority_role(self.config, p.title)
             ),
             "stored": counts, "closed": closed,
         }  # fmt: skip
-        return trusted, {"postings": listing}
+        return trusted, {"org": org, "postings": listing}
 
     def refresh(self) -> tuple[dict, Any]:
         if not self.config.boards:
-            raise UsageError("no [[boards]] configured: nothing to refresh", "no_boards")
+            raise UsageError("no_boards")
         results = []
         for b in self.config.boards:
             try:
                 trusted, _ = self.board(b.ats, b.org, do_store=True, store_all=b.store_all,
                                         company=b.company)  # fmt: skip
-                results.append({k: trusted[k] for k in ("ats", "org", "postings_listed",
-                                                        "priority_postings", "stored", "closed")})  # fmt: skip
+                # ats and org here are the owner's own config values.
+                results.append({"ats": b.ats, "org": b.org,
+                                **{k: trusted[k] for k in ("postings_listed", "priority_postings",
+                                                           "stored", "closed")}})  # fmt: skip
             except CareerIntelError as exc:
-                results.append({"ats": b.ats, "org": b.org, "error": exc.code, "message": str(exc)})
+                results.append({"ats": b.ats, "org": b.org, "error": exc.code})
         return {"ok": True, "boards": results}, None
 
     # ---- sender-provided text ----------------------------------------------------------
@@ -409,15 +399,13 @@ class App:
                     linkedin: str | None = None,
                     provenance: str = "sender_paste") -> tuple[dict, Any]:  # fmt: skip
         if provenance not in ("sender_paste", "screenshot"):
-            raise UsageError("provenance must be sender_paste or screenshot", "bad_provenance")
+            raise UsageError("bad_provenance")
         body = clean_text(text)
         company, title = collapse(company), collapse(title)
         if len(collapse(body)) < 40:
-            raise UsageError(
-                "the posting text is too short to be a job description", "text_too_short"
-            )
+            raise UsageError("text_too_short")
         if not company or not title:
-            raise UsageError("company and title are required", "missing_field")
+            raise UsageError("missing_field")
         ref = store.linkedin_ref(linkedin) if linkedin else None
         if url and urls.classify(url).kind == "linkedin" and not ref:
             ref = urls.classify(url).job_id
@@ -460,7 +448,7 @@ class App:
             db.log_event(self.conn, now, "profile_synced", f"{result['synced']} skills")
         return {"ok": True, **result}, None
 
-    def show_profile(self) -> tuple[dict, Any]:
+    def show_profile(self, audience: str = "group") -> tuple[dict, Any]:
         rows = self.conn.execute(
             "SELECT skill, level, status, visibility, synced_at FROM profile_skills ORDER BY skill"
         ).fetchall()
@@ -485,8 +473,7 @@ class App:
     # ---- listing and trends ------------------------------------------------------------
 
     def list_jobs(self, days: int | None = None, priority_only: bool = False,
-                  company: str | None = None, include_closed: bool = False,
-                  limit: int = 30) -> tuple[dict, Any]:  # fmt: skip
+                  include_closed: bool = False, limit: int = 30) -> tuple[dict, Any]:  # fmt: skip
         where, args = ["1 = 1"], []
         if days:
             cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock() - days * 86400))
@@ -504,9 +491,6 @@ class App:
             "ORDER BY (j.priority_role IS NULL), at DESC, j.id DESC",
             args,
         ).fetchall()
-        if company:
-            key = norm_name(company)
-            rows = [r for r in rows if key in norm_name(r["company"] or "")]
         return {"ok": True, "total": len(rows), "shown": min(len(rows), limit)}, {
             "jobs": [
                 {"job_id": r["id"], "title": r["title"], "company": r["company"],
@@ -518,7 +502,7 @@ class App:
             ]
         }  # fmt: skip
 
-    def trends(self, months: int = 6) -> tuple[dict, Any]:
+    def trends(self, months: int = 6, audience: str = "group") -> tuple[dict, Any]:
         cutoff = time.strftime("%Y-%m", time.gmtime(self.clock() - months * 30.5 * 86400))
         q = self.conn.execute
         total = q("SELECT count(*) FROM v_jobs WHERE month >= ?", (cutoff,)).fetchone()[0]

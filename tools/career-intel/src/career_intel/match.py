@@ -27,7 +27,7 @@ def compute(conn: sqlite3.Connection, config: Config, job_id: int, now: str,
     """Score one job and persist the result. Caller holds the transaction."""
     job = conn.execute("SELECT id, extracted_at FROM jobs WHERE id = ?", (job_id,)).fetchone()
     if not job:
-        raise NotFoundError(f"no job with id {job_id}")
+        raise NotFoundError("not_found")
     table = profile.lookup(conn)
     reqs = conn.execute(
         "SELECT kind, quote, normalized_skill FROM job_requirements WHERE job_id = ? ORDER BY id",

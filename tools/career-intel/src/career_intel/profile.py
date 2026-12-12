@@ -70,11 +70,7 @@ def sync(conn: sqlite3.Connection, config: Config, now: str) -> dict:
     """Replace the profile with what the notes say now. Caller holds the transaction."""
     folder = config.context_path / config.career_subdir
     if not folder.is_dir():
-        raise NotFoundError(
-            f"career notes folder {folder} does not exist. Check profile.context_path in the "
-            "config and that the checkout has the career scope.",
-            "profile_missing",
-        )
+        raise NotFoundError("profile_missing", detail={"folder": str(folder)})
     parsed: list[tuple[Path, dict]] = []
     skipped: list[dict] = []
     for path in sorted(folder.glob("*.md")):

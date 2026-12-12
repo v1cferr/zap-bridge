@@ -70,13 +70,13 @@ def _load(body: str):  # noqa: ANN202
     try:
         return json.loads(body)
     except ValueError as exc:
-        raise UpstreamError(f"Lever returned invalid JSON: {exc}") from exc
+        raise UpstreamError("malformed_response") from exc
 
 
 def parse_board(org: str, body: str) -> list[Posting]:
     data = _load(body)
     if not isinstance(data, list):
-        raise UpstreamError("Lever returned an unexpected shape")
+        raise UpstreamError("malformed_response")
     return [_posting(org, j) for j in data if isinstance(j, dict) and j.get("id")]
 
 
