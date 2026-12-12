@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from html.parser import HTMLParser
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from ..model import (
     Posting,
@@ -17,6 +19,30 @@ from ..model import (
     number,
 )  # fmt: skip
 from ..textutil import html_to_text, sha256
+
+# Query parameters that say where a visitor came from, not which posting this is.
+_TRACKING = re.compile(
+    r"utm_.*|gclid|gbraid|wbraid|fbclid|msclkid|yclid|igshid|mc_cid|mc_eid|_hs.*|hsa_.*|"
+    r"ref|referrer|referer|source|src|gh_src|trk|trackingid|lever-source.*|lever-origin",
+    re.I,
+)
+
+
+def page_key(page_url: str) -> str:
+    """Stable id for a posting page: host, path and the query that identifies the posting.
+
+    Identifiers inside the JSON-LD are only unique within one site, so the page address is
+    the key. Many career sites select the posting in the query (`?id=`, `?gh_jid=`), so the
+    query stays; only tracking parameters and the fragment are dropped.
+    """
+    parts = urlsplit(page_url)
+    query = sorted(
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if not _TRACKING.fullmatch(k)
+    )
+    canonical = f"{(parts.hostname or '').lower()}{parts.path.rstrip('/')}?{urlencode(query)}"
+    return "url-" + sha256(canonical)[:16]
 
 
 class _LdScripts(HTMLParser):
@@ -87,8 +113,7 @@ def _posting(node: dict, page_url: str) -> Posting | None:
     org = node.get("hiringOrganization")
     posting = Posting(
         source="jsonld",
-        # Identifiers are only unique inside one site, so the page address is the key.
-        external_id="url-" + sha256(page_url.split("#")[0].split("?")[0])[:16],
+        external_id=page_key(page_url),
         company=_text(org) if isinstance(org, dict | str) else None,
         url=page_url,
         title=title,
