@@ -70,27 +70,88 @@ def company_id(conn: sqlite3.Connection, posting: Posting, now: str) -> int | No
 
 def _find_duplicate(conn: sqlite3.Connection, job_id: int, posting: Posting, cid: int | None,
                     digest: str) -> int | None:  # fmt: skip
-    """An older, non-duplicate job that is the same posting seen through another door."""
-    row = conn.execute(
-        "SELECT id FROM jobs WHERE content_hash = ? AND id != ? AND duplicate_of IS NULL "
-        "ORDER BY id LIMIT 1",
-        (digest, job_id),
-    ).fetchone()
-    if row:
-        return row["id"]
-    if cid is None:
-        return None
-    # Across sources only: one board legitimately lists the same title twice.
+    """An older, non-duplicate job that is the same posting seen through another source.
+
+    Only across sources, and only when the locations do not disagree: one board listing the
+    same title and text for two cities, or twice for two teams, is two postings.
+    """
+    here = norm_name(posting.location or "")
     for other in conn.execute(
-        "SELECT id, title, location FROM jobs WHERE company_id = ? AND source != ? "
-        "AND id != ? AND duplicate_of IS NULL ORDER BY id",
-        (cid, posting.source, job_id),
+        "SELECT id, title, location, content_hash FROM jobs WHERE source != ? AND id != ? "
+        "AND duplicate_of IS NULL AND (content_hash = ? OR company_id = ?) ORDER BY id",
+        (posting.source, job_id, digest, cid if cid is not None else -1),
     ):
-        same_title = norm_name(other["title"]) == norm_name(posting.title)
-        loc_a, loc_b = norm_name(other["location"] or ""), norm_name(posting.location or "")
-        if same_title and (not loc_a or not loc_b or loc_a == loc_b):
+        there = norm_name(other["location"] or "")
+        if here and there and here != there:
+            continue
+        if other["content_hash"] == digest or norm_name(other["title"]) == norm_name(posting.title):
             return other["id"]
     return None
+
+
+def _refresh_fields(conn: sqlite3.Connection, job_id: int, posting: Posting) -> bool:
+    """Bring the structured fields in line with the source when the description did not change.
+
+    What the source states wins. What it stopped stating is cleared, unless a verified quote
+    put the value there. Returns whether anything changed.
+    """
+    row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    origins = {
+        r["field"]: r["origin"]
+        for r in conn.execute(
+            "SELECT field, origin FROM job_field_evidence WHERE job_id = ?", (job_id,)
+        )
+    }
+    changed = False
+
+    def assign(columns: dict, evidence: list[str], present: bool) -> None:
+        nonlocal changed
+        if present:
+            if all(row[c] == v for c, v in columns.items()):
+                return
+            conn.execute(
+                f"UPDATE jobs SET {', '.join(c + ' = ?' for c in columns)} WHERE id = ?",
+                (*columns.values(), job_id),
+            )
+            for name in evidence:
+                conn.execute(
+                    "INSERT OR REPLACE INTO job_field_evidence (job_id, field, origin, quote) "
+                    "VALUES (?, ?, 'source', NULL)",
+                    (job_id, name),
+                )
+            changed = True
+        elif evidence and origins.get(evidence[0]) == "source":
+            conn.execute(
+                f"UPDATE jobs SET {', '.join(c + ' = NULL' for c in columns)} WHERE id = ?",
+                (job_id,),
+            )
+            for name in evidence:
+                conn.execute(
+                    "DELETE FROM job_field_evidence WHERE job_id = ? AND field = ?", (job_id, name)
+                )
+            changed = True
+
+    for name in ("location", "work_mode", "employment_type"):
+        value = getattr(posting, name)
+        assign({name: value}, [name], value is not None)
+    for name in ("url", "department", "published_at"):
+        value = getattr(posting, name)
+        assign({name: value}, [], value is not None)
+    salary = {
+        "salary_min": posting.salary_min,
+        "salary_max": posting.salary_max,
+        "salary_currency": posting.salary_currency,
+        "salary_period": posting.salary_period,
+    }
+    has_salary = bool(posting.salary_currency) and (
+        posting.salary_min is not None or posting.salary_max is not None
+    )
+    assign(salary, ["salary", "salary_currency", "salary_period"], has_salary)
+    if has_salary and posting.salary_period is None:
+        conn.execute(
+            "DELETE FROM job_field_evidence WHERE job_id = ? AND field = 'salary_period'", (job_id,)
+        )
+    return changed
 
 
 _FIELDS = (
@@ -100,7 +161,7 @@ _FIELDS = (
 
 
 def upsert(conn: sqlite3.Connection, config: Config, posting: Posting, now: str) -> tuple[int, str]:
-    """Store a posting. Returns (job id, 'new' | 'updated' | 'unchanged'). Caller holds the tx."""
+    """Store a posting. Returns (job id, 'new' | 'updated' | 'fields_updated' | 'unchanged'). Caller holds the tx."""
     cid = company_id(conn, posting, now)
     digest = content_hash(posting.company or posting.org, posting.title, posting.description_text)
     raw = (
@@ -115,11 +176,18 @@ def upsert(conn: sqlite3.Connection, config: Config, posting: Posting, now: str)
     ).fetchone()
 
     if existing and existing["content_hash"] == digest:
+        job_id = existing["id"]
         conn.execute(
             "UPDATE jobs SET last_seen_at = ?, closed_at = NULL, priority_role = ? WHERE id = ?",
-            (now, role, existing["id"]),
+            (now, role, job_id),
         )
-        return existing["id"], "unchanged"
+        # Same text, but the source may have changed what it states beside it.
+        if not _refresh_fields(conn, job_id, posting):
+            return job_id, "unchanged"
+        dup = _find_duplicate(conn, job_id, posting, cid, digest)
+        conn.execute("UPDATE jobs SET duplicate_of = ? WHERE id = ?", (dup, job_id))
+        log_event(conn, now, "job_fields_updated", f"job {job_id}")
+        return job_id, "fields_updated"
 
     values = [getattr(posting, f) for f in _FIELDS]
     if existing:

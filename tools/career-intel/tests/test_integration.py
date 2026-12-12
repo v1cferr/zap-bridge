@@ -218,7 +218,9 @@ class BoardsAndTrends(AppCase):
         code, trusted, untrusted = self.run_cli("board", "greenhouse", "scaleai", "--store")
         self.assertEqual(code, 0)
         self.assertEqual((trusted["postings_listed"], trusted["priority_postings"]), (3, 2))
-        self.assertEqual(trusted["stored"], {"new": 2, "updated": 0, "unchanged": 0})
+        self.assertEqual(
+            trusted["stored"], {"new": 2, "updated": 0, "fields_updated": 0, "unchanged": 0}
+        )
         titles = [p["title"] for p in untrusted["postings"]]
         self.assertEqual(titles[-1], "Account Executive, Air Force")  # target roles come first
         self.assertIsNone(untrusted["postings"][-1]["job_id"])
@@ -238,6 +240,64 @@ class BoardsAndTrends(AppCase):
         lifetime = trends["posting_lifetime"]
         self.assertEqual(lifetime[0]["closed_postings"], 1)
         self.assertGreater(lifetime[0]["avg_days"], 3)
+
+    def test_one_board_listing_the_same_text_for_two_cities_is_two_postings(self) -> None:
+        # Review finding 9: the second was marked a duplicate and vanished from list/trends.
+        board = json.loads(fixture("greenhouse_board_scaleai.json"))
+        twin = dict(board["jobs"][0], id=999, location={"name": "London, UK"})
+        same_city_other_team = dict(board["jobs"][0], id=998)
+        board["jobs"] = [board["jobs"][0], twin, same_city_other_team]
+        self.transport.routes[GH_BOARD] = json.dumps(board)
+        _, trusted, _ = self.run_cli("board", "greenhouse", "scaleai", "--store", "--all")
+        self.assertEqual(trusted["stored"]["new"], 3)
+        rows = self.app.conn.execute("SELECT duplicate_of FROM jobs").fetchall()
+        self.assertEqual([r["duplicate_of"] for r in rows], [None, None, None])
+        _, listed, _ = self.run_cli("list")
+        self.assertEqual(listed["total"], 3)
+
+    def test_the_same_text_in_another_city_on_another_source_is_not_a_duplicate(self) -> None:
+        _, lever, _ = self.run_cli("resolve", LEVER_URL, "--company", "Palantir Technologies")
+        page = fixture("careers_page_jsonld.html").replace("Washington, D.C.", "Denver, CO")
+        self.assertIn("Denver, CO", page)
+        self.transport.routes[CAREERS_PAGE] = page
+        _, other, _ = self.run_cli("resolve", CAREERS_PAGE, "--no-text")
+        self.assertIsNone(other["duplicate_of"])
+
+    def test_structured_fields_follow_the_source_when_the_text_did_not_change(self) -> None:
+        # Review finding 9: a new salary or location with the same description was dropped.
+        _, first, _ = self.run_cli("resolve", GH_URL, "--no-text")
+        job = str(first["job_id"])
+        self.assertIsNone(first["salary"])
+        payload = {"requirements": [{"kind": "technology", "skill": "rag",
+                                     "quote": "retrieval-augmented generation"}]}  # fmt: skip
+        self.run_cli("extract", job, stdin=json.dumps(payload))
+
+        changed = json.loads(fixture("greenhouse_job_scaleai_4751149005.json"))
+        changed["location"] = {"name": "Riyadh, Saudi Arabia"}
+        changed["pay_input_ranges"] = [{"min_cents": 15000000, "max_cents": 20000000,
+                                        "currency_type": "USD", "title": "Annual base salary"}]  # fmt: skip
+        self.transport.routes[GH_JOB] = json.dumps(changed)
+        self.clock.advance(self.config.cache_ttl_s + 1)
+        _, second, shown = self.run_cli("resolve", GH_URL, "--no-text")
+        self.assertEqual((second["status"], second["job_id"]), ("fields_updated", first["job_id"]))
+        self.assertEqual(shown["location"], "Riyadh, Saudi Arabia")
+        self.assertEqual(second["salary"],
+                         {"min": 150000.0, "max": 200000.0, "currency": "USD", "period": "year"})  # fmt: skip
+        self.assertEqual(second["field_origins"]["salary"], "source")
+        # The text is the same, so the verified extraction still stands.
+        self.assertEqual(second["requirements_stored"], 1)
+
+        # The source withdraws the range: it is no longer published.
+        del changed["pay_input_ranges"]
+        self.transport.routes[GH_JOB] = json.dumps(changed)
+        self.clock.advance(self.config.cache_ttl_s + 1)
+        _, third, _ = self.run_cli("resolve", GH_URL, "--no-text")
+        self.assertEqual(third["status"], "fields_updated")
+        self.assertIsNone(third["salary"])
+        self.assertIn("salary", third["not_published"])
+        self.assertNotIn("salary", third["field_origins"])
+        _, fourth, _ = self.run_cli("resolve", GH_URL, "--no-text")
+        self.assertEqual(fourth["status"], "unchanged")
 
     def test_board_query_and_missing_board(self) -> None:
         _, trusted, untrusted = self.run_cli("board", "ashby", "cohere", "--query", "agentic",
@@ -428,7 +488,9 @@ class JobSpy(AppCase):
             "São Paulo", "--results", "500",
         )  # fmt: skip
         self.assertEqual(code, 0, trusted)
-        self.assertEqual(trusted["stored"], {"new": 2, "updated": 0, "unchanged": 0})
+        self.assertEqual(
+            trusted["stored"], {"new": 2, "updated": 0, "fields_updated": 0, "unchanged": 0}
+        )
         call = calls[0]
         self.assertEqual(call["site_name"], ["indeed"])
         self.assertEqual(call["results_wanted"], 50)
