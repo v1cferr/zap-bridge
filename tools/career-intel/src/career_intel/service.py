@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import json
 import sqlite3
 import time
 from collections.abc import Callable
@@ -451,11 +452,17 @@ class App:
         return {"ok": True, **result}, None
 
     def show_profile(self, audience: str = "group") -> tuple[dict, Any]:
-        rows = self.conn.execute(
-            "SELECT skill, level, status, visibility, synced_at FROM profile_skills ORDER BY skill"
-        ).fetchall()
-        return {"ok": True, "profile_version": profile.version(self.conn),
-                "skills": [dict(r) for r in rows]}, None  # fmt: skip
+        """The skill keys, for mapping requirements. What a note says only where it may go."""
+        skills = []
+        for row in self.conn.execute("SELECT * FROM profile_skills ORDER BY skill"):
+            entry = {"skill": row["skill"], "aliases": json.loads(row["aliases"])}
+            if match.shareable(row, self.config, audience):
+                entry.update(level=row["level"], status=row["status"])
+                if audience == "owner":
+                    entry.update(visibility=row["visibility"], evidence=row["evidence"])
+            skills.append(entry)
+        return {"ok": True, "audience": audience, "profile_version": profile.version(self.conn),
+                "skills": skills}, None  # fmt: skip
 
     def match(self, job_id: int, audience: str = "group") -> tuple[dict, Any]:
         now = self.now()
@@ -522,9 +529,10 @@ class App:
             (cutoff,),
         ).fetchall()
         gaps = q(
-            "SELECT d.skill, sum(d.postings) AS postings, p.level FROM v_skill_demand_monthly d "
+            "SELECT d.skill, sum(d.postings) AS postings, p.level, p.visibility "
+            "FROM v_skill_demand_monthly d "
             "LEFT JOIN profile_skills p ON p.skill = d.skill WHERE d.month >= ? "
-            "AND (p.level IS NULL OR p.level IN ('none', 'learning')) "
+            "AND (p.level IS NULL OR p.level IN ('unknown', 'none', 'learning')) "
             "GROUP BY d.skill ORDER BY postings DESC, d.skill LIMIT 15",
             (cutoff,),
         ).fetchall()
@@ -541,7 +549,7 @@ class App:
             "describe only the ones that do."
         )
         trusted = {
-            "ok": True, "since_month": cutoff,
+            "ok": True, "audience": audience, "since_month": cutoff,
             "totals": {"postings": total, "with_extraction": extracted,
                        "with_published_salary": with_salary},
             "roles_by_month": [dict(r) for r in q(
@@ -553,7 +561,11 @@ class App:
             "skill_demand": [dict(r) for r in skills],
             "demanded_skills_weak_or_absent_in_profile": [
                 {"skill": r["skill"], "postings": r["postings"],
-                 "profile_level": r["level"] or "unknown"} for r in gaps],
+                 "status": match.status_for(r["level"]),
+                 # The level itself only where the note may be shown to this audience.
+                 **({"profile_level": r["level"]}
+                    if r["level"] and match.shareable(r, self.config, audience) else {})}
+                for r in gaps],
             "published_salaries": [dict(r) for r in q(
                 "SELECT * FROM v_salary_published ORDER BY postings DESC")],
             "posting_lifetime": [dict(r) for r in q("SELECT * FROM v_posting_lifetime")],

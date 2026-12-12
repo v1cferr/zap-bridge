@@ -337,7 +337,7 @@ class BoardsAndTrends(AppCase):
         self.assertEqual({s["skill"]: s["postings"] for s in trends["skill_demand"]},
                          {"agents": 1, "rag": 1})  # fmt: skip
         self.assertEqual(trends["demanded_skills_weak_or_absent_in_profile"],
-                         [{"skill": "agents", "postings": 1, "profile_level": "unknown"}])  # fmt: skip
+                         [{"skill": "agents", "postings": 1, "status": "unknown"}])  # fmt: skip
         self.assertEqual({r["currency"] for r in trends["published_salaries"]}, {"CAD"})
         self.assertTrue(
             any(r["role"] == "ai-systems-engineering" for r in trends["roles_by_month"])

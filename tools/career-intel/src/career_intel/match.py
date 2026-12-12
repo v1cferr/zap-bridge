@@ -16,10 +16,21 @@ LEVEL_SCORE = {"none": 0.0, "learning": 0.35, "working": 0.7, "strong": 0.9, "ex
 
 
 def status_for(level: str | None) -> str:
-    if level is None:
-        return "unknown"  # absent from the profile: not a claim that the owner lacks it
+    if level is None or level == "unknown":
+        # Absent from the profile, or a note not assessed yet: not a claim about the owner.
+        return "unknown"
     score = LEVEL_SCORE[level]
     return "have" if score >= 0.7 else "partial" if score > 0 else "gap"
+
+
+def shareable(row: sqlite3.Row | None, config: Config, audience: str) -> bool:
+    """Whether what a note says (level, draft status, evidence) may be shown to the audience.
+
+    The owner's private chat sees every note. A group sees only notes whose visibility the
+    configuration lists as shareable; for the others it gets the skill name and the
+    have/partial/gap/unknown status, nothing more.
+    """
+    return row is not None and (audience == "owner" or row["visibility"] in config.share_visibility)
 
 
 def compute(conn: sqlite3.Connection, config: Config, job_id: int, now: str,
@@ -52,7 +63,7 @@ def compute(conn: sqlite3.Connection, config: Config, job_id: int, now: str,
             entry["job_quotes"].append(req["quote"])
 
     total = sum(e["weight"] for e in skills.values())
-    known = [e for e in skills.values() if e["row"] is not None]
+    known = [e for e in skills.values() if status_for(e["row"] and e["row"]["level"]) != "unknown"]
     known_weight = sum(e["weight"] for e in known)
     earned = sum(e["weight"] * LEVEL_SCORE[e["row"]["level"]] for e in known)
     score = round(100 * earned / known_weight, 1) if known_weight else None
@@ -81,33 +92,31 @@ def compute(conn: sqlite3.Connection, config: Config, job_id: int, now: str,
              "\n".join(entry["job_quotes"]), level, row["evidence"] if row else None,
              None if confirmed is None else int(confirmed), row["source_note_id"] if row else None),
         )  # fmt: skip
-        shareable = bool(row) and (
-            audience == "owner" or row["visibility"] in config.share_visibility
-        )
-        evidence.append(
-            {
-                **entry,
-                "status": status,
-                "profile_level": level,
-                "profile_confirmed": confirmed,
-                "profile_evidence": row["evidence"] if shareable else None,
-                "profile_evidence_withheld": bool(row) and not shareable and bool(row["evidence"]),
-                "source_note_id": row["source_note_id"] if row else None,
-            }
-        )
+        shown = {**entry, "status": status}
+        if shareable(row, config, audience):
+            shown.update(
+                profile_level=level,
+                profile_confirmed=confirmed,
+                profile_evidence=row["evidence"],
+            )
+            if audience == "owner":
+                shown["source_note_id"] = row["source_note_id"]
+        evidence.append(shown)
     evidence.sort(key=lambda e: (order[e["status"]], -e["weight"], e["skill"]))
 
     notes = []
     if not reqs:
         notes.append("No requirements stored yet: run `extract` for this job first.")
     elif score is None:
-        notes.append("No requirement maps to a skill in the profile: the score is not computable.")
+        notes.append(
+            "No requirement maps to a skill the profile has assessed: the score is not computable."
+        )
     if any(e["status"] == "unknown" for e in evidence):
         notes.append(
-            "Skills marked unknown are absent from the profile. They are excluded from the "
-            "score and reported through coverage; they are not gaps."
+            "Skills marked unknown are absent from the profile or not assessed in it yet. They "
+            "are excluded from the score and reported through coverage; they are not gaps."
         )
-    if any(e["profile_confirmed"] is False for e in evidence):
+    if any(e.get("profile_confirmed") is False for e in evidence):
         notes.append("Some profile notes are drafts the owner has not confirmed yet.")
     return {
         "job_id": job_id,
@@ -115,6 +124,9 @@ def compute(conn: sqlite3.Connection, config: Config, job_id: int, now: str,
         "coverage": coverage,
         "profile_version": version,
         "profile_skills": len({r["skill"] for r in table.values()}),
+        "profile_skills_assessed": len(
+            {r["skill"] for r in table.values() if r["level"] != "unknown"}
+        ),
         "counts": {s: sum(1 for e in evidence if e["status"] == s) for s in order},
         "weights": config.weights,
         "level_scores": LEVEL_SCORE,
