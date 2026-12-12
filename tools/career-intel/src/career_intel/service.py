@@ -338,7 +338,7 @@ class App:
                 "SELECT id, external_id FROM jobs WHERE source = ? AND org = ?", (ats, org)
             )
         }
-        counts = {"new": 0, "updated": 0, "unchanged": 0}
+        counts = {"new": 0, "updated": 0, "fields_updated": 0, "unchanged": 0}
         ids: dict[str, int] = dict(known)
         with db.tx(self.conn):
             for p in postings:
@@ -606,7 +606,7 @@ class App:
         self.fetcher.throttle(f"jobspy:{site}", self.config.jobspy_min_interval_s)
         postings = jobspy_source.search(self.config, site, query, location, results, hours_old)
         now = self.now()
-        listing, counts = [], {"new": 0, "updated": 0, "unchanged": 0}
+        listing, counts = [], {"new": 0, "updated": 0, "fields_updated": 0, "unchanged": 0}
         with db.tx(self.conn):
             for p in postings:
                 job_id, status = store.upsert(self.conn, self.config, p, now)
