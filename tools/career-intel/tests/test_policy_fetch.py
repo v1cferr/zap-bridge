@@ -68,6 +68,16 @@ class CheckUrl(unittest.TestCase):
                       "*.*.example.com", "b\u00fccher.example", ""):  # fmt: skip
             self.assertFalse(policy.valid_host_entry(entry), entry)
 
+    def test_a_wildcard_cannot_cover_a_public_suffix(self) -> None:
+        # Review round 2, D: `*.co.uk` is as wide as `*.com` was.
+        for entry in ("*.co.uk", "*.com.br", "*.gov.au", "*.github.io", "*.pages.dev",
+                      "*.herokuapp.com", "*.eu-west-1.amazonaws.com"):  # fmt: skip
+            self.assertFalse(policy.valid_host_entry(entry), entry)
+        # An exact host under such a suffix is one site, and a company's own name is fine.
+        for entry in ("acme.github.io", "careers.acme.co.uk", "*.acme.co.uk", "*.acme.com.br",
+                      "*.co.example", "*.go.dev"):  # fmt: skip
+            self.assertTrue(policy.valid_host_entry(entry), entry)
+
     def test_hosts_off_the_allowlist_are_refused(self) -> None:
         for url in (
             "https://example.com/careers",

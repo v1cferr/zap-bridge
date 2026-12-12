@@ -48,12 +48,98 @@ def is_denied_host(host: str) -> bool:
     return any(h == s or h.endswith("." + s) for h in forms for s in DENIED_SUFFIXES)
 
 
-def valid_host_entry(entry: str) -> bool:
-    """A config allowlist entry: an exact host, or `*.` plus a name of two labels or more.
+# Suffixes under which anyone can register or publish. A wildcard over one of them is as
+# wide as `*.com`. This is not the Public Suffix List (the tool has no dependency for it):
+# it is the second-level registry pattern of country domains plus the common hosting
+# suffixes. The owner writes this file, so the check guards against a slip, not an attack.
+_REGISTRY_LABELS = frozenset(
+    [
+        "ac",
+        "co",
+        "com",
+        "edu",
+        "gob",
+        "gov",
+        "gv",
+        "ind",
+        "inf",
+        "ltd",
+        "me",
+        "mil",
+        "ne",
+        "net",
+        "nom",
+        "or",
+        "org",
+        "plc",
+        "sch",
+    ]
+)
+_SHARED_SUFFIXES = frozenset(
+    [
+        "github.io",
+        "gitlab.io",
+        "pages.dev",
+        "workers.dev",
+        "vercel.app",
+        "netlify.app",
+        "herokuapp.com",
+        "web.app",
+        "firebaseapp.com",
+        "appspot.com",
+        "cloudfront.net",
+        "amazonaws.com",
+        "azurewebsites.net",
+        "azurestaticapps.net",
+        "blogspot.com",
+        "wordpress.com",
+        "wixsite.com",
+        "notion.site",
+        "webflow.io",
+        "fly.dev",
+        "onrender.com",
+        "render.com",
+        "surge.sh",
+        "glitch.me",
+        "repl.co",
+        "replit.app",
+        "ngrok.io",
+        "ngrok.app",
+        "trycloudflare.com",
+        "myshopify.com",
+        "squarespace.com",
+        "carrd.co",
+        "framer.website",
+        "bubbleapps.io",
+        "readthedocs.io",
+        "gitbook.io",
+        "substack.com",
+        "medium.com",
+        "tumblr.com",
+        "weebly.com",
+    ]
+)
 
-    `*.com` would allowlist a whole TLD, so a wildcard needs a registrable-looking base.
+
+def is_public_suffix(base: str) -> bool:
+    """Whether a name is a suffix that many unrelated parties share."""
+    labels = base.split(".")
+    if len(labels) < 2:
+        return True
+    if any(base == s or base.endswith("." + s) for s in _SHARED_SUFFIXES):
+        return True
+    # co.uk, com.br, gov.au: a registry label under a two-letter country domain.
+    return len(labels) == 2 and len(labels[1]) == 2 and labels[0] in _REGISTRY_LABELS
+
+
+def valid_host_entry(entry: str) -> bool:
+    """A config allowlist entry: an exact host, or `*.` plus a name one organization owns.
+
+    `*.com`, `*.co.uk` and `*.github.io` would allowlist everyone registered or hosted
+    there, so a wildcard needs a base that is not a public suffix.
     """
-    base = entry[2:] if entry.startswith("*.") else entry
+    wildcard = entry.startswith("*.")
+    base = entry[2:] if wildcard else entry
     labels = base.split(".")
     if not all(labels) or "*" in base or is_denied_host(base):
         return False
@@ -62,7 +148,7 @@ def valid_host_entry(entry: str) -> bool:
             return False
     except ValueError:
         return False
-    return len(labels) >= 2
+    return len(labels) >= 2 and not (wildcard and is_public_suffix(base))
 
 
 def _host_allowed(host: str, extra: tuple[str, ...]) -> bool:
