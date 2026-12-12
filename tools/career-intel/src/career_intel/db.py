@@ -166,13 +166,6 @@ SELECT j.*, c.name AS company,
 FROM jobs j LEFT JOIN companies c ON c.id = j.company_id
 WHERE j.duplicate_of IS NULL;
 
-CREATE VIEW v_skill_demand_monthly AS
-SELECT j.month, r.normalized_skill AS skill, count(DISTINCT j.id) AS postings,
-       count(DISTINCT CASE WHEN r.kind = 'required' THEN j.id END) AS required_in
-FROM v_jobs j JOIN job_requirements r ON r.job_id = j.id
-WHERE r.normalized_skill IS NOT NULL
-GROUP BY j.month, r.normalized_skill;
-
 CREATE VIEW v_role_monthly AS
 SELECT month, coalesce(priority_role, 'other') AS role, count(*) AS postings
 FROM v_jobs GROUP BY month, coalesce(priority_role, 'other');
@@ -180,28 +173,6 @@ FROM v_jobs GROUP BY month, coalesce(priority_role, 'other');
 CREATE VIEW v_work_mode_monthly AS
 SELECT month, coalesce(work_mode, 'not published') AS work_mode, count(*) AS postings
 FROM v_jobs GROUP BY month, coalesce(work_mode, 'not published');
-
--- Published salaries only. Rows without a published salary are counted, never estimated.
-CREATE VIEW v_salary_published AS
-SELECT coalesce(priority_role, 'other') AS role, coalesce(seniority, 'not published') AS seniority,
-       salary_currency AS currency, coalesce(salary_period, 'not published') AS period,
-       count(*) AS postings, min(coalesce(salary_min, salary_max)) AS lowest,
-       max(coalesce(salary_max, salary_min)) AS highest,
-       avg((coalesce(salary_min, salary_max) + coalesce(salary_max, salary_min)) / 2.0) AS avg_mid
-FROM v_jobs
-WHERE salary_currency IS NOT NULL AND coalesce(salary_min, salary_max) IS NOT NULL
-GROUP BY 1, 2, 3, 4;
-
-CREATE VIEW v_company_activity AS
-SELECT company, count(*) AS postings,
-       count(CASE WHEN closed_at IS NULL THEN 1 END) AS open_postings,
-       count(priority_role) AS priority_postings, max(last_seen_at) AS last_seen_at
-FROM v_jobs GROUP BY company;
-
-CREATE VIEW v_posting_lifetime AS
-SELECT coalesce(priority_role, 'other') AS role, count(*) AS closed_postings,
-       avg(julianday(closed_at) - julianday(coalesce(published_at, first_seen_at))) AS avg_days
-FROM v_jobs WHERE closed_at IS NOT NULL GROUP BY 1;
 """
 
 
@@ -234,13 +205,20 @@ def connect(path: Path) -> sqlite3.Connection:
 
 
 def _migrate_1_to_2(conn: sqlite3.Connection) -> None:
-    """Version 2 adds the profile level `unknown`. The table is a copy of the notes, so it
-    is rebuilt empty and the next `sync-profile` fills it."""
+    """Version 2 adds the profile level `unknown` and drops the unwindowed trend views.
+
+    profile_skills is a copy of the notes, so it is rebuilt empty and the next
+    `sync-profile` fills it.
+    """
     create = next(s for s in SCHEMA.split(";\n") if "CREATE TABLE profile_skills" in s)
     with tx(conn):
         if conn.execute("PRAGMA user_version").fetchone()[0] == 1:
             conn.execute("DROP TABLE profile_skills")
             conn.execute(create)
+            # Views that ignored the --months window; trends now queries v_jobs directly.
+            for view in ("v_skill_demand_monthly", "v_salary_published", "v_company_activity",
+                         "v_posting_lifetime"):  # fmt: skip
+                conn.execute(f"DROP VIEW IF EXISTS {view}")
             conn.execute("PRAGMA user_version = 2")
 
 

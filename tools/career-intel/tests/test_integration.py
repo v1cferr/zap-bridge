@@ -347,6 +347,47 @@ class BoardsAndTrends(AppCase):
         self.assertIn("2 of 4 postings do not publish a salary", caveats)
         self.assertEqual(untrusted["companies"][0]["company"], "Cohere")
 
+    def test_trends_resolve_aliases(self) -> None:
+        # Review finding 8: requirements stored as `k8s` and `py` were reported as two
+        # skills of their own, both "absent", although python is `strong` in the profile.
+        _, job, _ = self.run_cli(
+            "ingest-text", "--company", "Initech", "--title", "Platform Engineer",
+            stdin="Requirements\n- Experience running k8s clusters\n- Comfortable with py tooling\n"
+                  "- Production Python services\n",
+        )  # fmt: skip
+        self.run_cli("extract", str(job["job_id"]), stdin=json.dumps({"requirements": [
+            {"kind": "required", "skill": "k8s", "quote": "Experience running k8s clusters"},
+            {"kind": "required", "skill": "py", "quote": "Comfortable with py tooling"},
+            {"kind": "technology", "skill": "python", "quote": "Production Python services"},
+        ]}))  # fmt: skip
+        stored = [r[0] for r in self.app.conn.execute(
+            "SELECT normalized_skill FROM job_requirements ORDER BY id")]  # fmt: skip
+        self.assertEqual(stored, ["k8s", "py", "python"])  # no profile yet: stored as typed
+        self.run_cli("sync-profile")
+        _, trends, _ = self.run_cli("trends")
+        self.assertEqual(trends["skill_demand"], [
+            {"skill": "kubernetes", "postings": 1, "required_in": 1},
+            {"skill": "python", "postings": 1, "required_in": 1},
+        ])  # fmt: skip
+        self.assertEqual(trends["demanded_skills_weak_or_absent_in_profile"], [
+            {"skill": "kubernetes", "postings": 1, "status": "partial",
+             "profile_level": "learning"},
+        ])  # fmt: skip
+
+    def test_every_trends_view_honors_the_window(self) -> None:
+        # Review finding 12: salaries, lifetimes and companies ignored --months.
+        self.run_cli("board", "ashby", "cohere", "--store", "--all", "--company", "Cohere")
+        self.app.conn.execute("UPDATE jobs SET closed_at = last_seen_at")
+        _, wide, wide_shown = self.run_cli("trends", "--months", "36")
+        self.assertTrue(wide["published_salaries"])
+        self.assertTrue(wide["posting_lifetime"])
+        self.assertTrue(wide_shown["companies"])
+        self.app.conn.execute("UPDATE jobs SET published_at = '2020-01-01T00:00:00Z'")
+        _, narrow, narrow_shown = self.run_cli("trends", "--months", "1")
+        self.assertEqual(narrow["totals"]["postings"], 0)
+        self.assertEqual((narrow["published_salaries"], narrow["posting_lifetime"]), ([], []))
+        self.assertEqual(narrow_shown, {})
+
 
 class MalformedUpstreamThroughTheCli(AppCase):
     """Review finding 10, end to end: the error contract holds and other boards go on."""
