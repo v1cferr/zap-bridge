@@ -871,8 +871,6 @@ class ReviewOfTheNegationCheck(FieldCase):
         self.check([
             ("This is a non-exempt full-time position.", "employment_type",
              {"value": "full_time", "quote": "full-time position"}),
-            ("No visa sponsorship is available for this full-time position.", "employment_type",
-             {"value": "full_time", "quote": "full-time position"}),
             ("This is a non-technical remote role.", "work_mode",
              {"value": "remote", "quote": "remote role"}),
             ("We need an SEM specialist for this remote role.", "work_mode",
@@ -900,11 +898,6 @@ class SecondReviewOfTheNegationCheck(FieldCase):
             ("No office is located in Berlin.", "location",
              {"value": "Berlin", "quote": "located in Berlin"}),
         ], "value_negated")  # fmt: skip
-        # Only a thing that is not there for the role ends the scope.
-        self.check([
-            ("No degree is required for this remote role.", "work_mode",
-             {"value": "remote", "quote": "remote role"}),
-        ], None)  # fmt: skip
 
     def test_the_portuguese_no_is_not_a_negation(self) -> None:
         self.check([
@@ -974,6 +967,85 @@ class SecondReviewOfTheNegationCheck(FieldCase):
             ("No relocation to the U.S. Fully remote.", "work_mode",
              {"value": "remote", "quote": "Fully remote"}),
         ], "value_negated")  # fmt: skip
+
+
+class ThirdReviewOfTheNegationCheck(FieldCase):
+    """The findings of the third review, one posting per case."""
+
+    def test_no_scopes_its_whole_window(self) -> None:
+        self.check([
+            ("No option is available for remote work.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No exceptions are available for remote work.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No accommodation is provided for remote work.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No flexibility is offered in hybrid work.", "work_mode",
+             {"value": "hybrid", "quote": "hybrid work"}),
+            ("No conversion is offered to a contract role.", "employment_type",
+             {"value": "contract", "quote": "contract role"}),
+            ("No path is offered to a full-time position.", "employment_type",
+             {"value": "full_time", "quote": "full-time position"}),
+            ("No budget is available for relocation to Lisbon.", "location",
+             {"value": "Lisbon", "quote": "relocation to Lisbon"}),
+            ("No support is offered to candidates in Brazil.", "location",
+             {"value": "Brazil", "quote": "candidates in Brazil"}),
+        ], "value_negated")  # fmt: skip
+
+    def test_deliberately_refused_no_about_something_else(self) -> None:
+        # Valid values given up on purpose: a "no" that denies another thing of the same
+        # clause cannot be told from one that denies the value, and not published is better
+        # than wrong.
+        self.check([
+            ("No visa sponsorship is available for this full-time position.", "employment_type",
+             {"value": "full_time", "quote": "full-time position"}),
+            ("No degree is required for this remote role.", "work_mode",
+             {"value": "remote", "quote": "remote role"}),
+            ("No office is located in Berlin.", "location",
+             {"value": "Berlin", "quote": "located in Berlin"}),
+        ], "value_negated")  # fmt: skip
+
+    def test_no_before_an_english_value_word_is_english(self) -> None:
+        self.check([
+            ("No remote work; vaga presencial.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No remote work (100% presencial).", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No remote work - presencial in São Paulo.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No remote work for the Cliente account.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No remote work at Nossa Caixa.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No hybrid work at Modelo Brewing.", "work_mode",
+             {"value": "hybrid", "quote": "hybrid work"}),
+            ("No relocation to Lisbon for the Equipe Alfa team.", "location",
+             {"value": "Lisbon", "quote": "relocation to Lisbon"}),
+        ], "value_negated")  # fmt: skip
+        # The other half of the bilingual line is still read.
+        self.check([
+            ("No remote work; vaga presencial.", "work_mode",
+             {"value": "onsite", "quote": "vaga presencial"}),
+        ], None)  # fmt: skip
+
+    def test_every_plain_line_under_a_negated_header(self) -> None:
+        posting = "We do not offer:\nRemote work\nHybrid work"
+        self.check([
+            (posting, "work_mode", {"value": "remote", "quote": "Remote work"}),
+            (posting, "work_mode", {"value": "hybrid", "quote": "Hybrid work"}),
+        ], "value_negated")  # fmt: skip
+        self.check([
+            ("We do not offer:\nRelocation\n\nThis is a remote role.", "work_mode",
+             {"value": "remote", "quote": "This is a remote role"}),
+        ], None)  # fmt: skip
+
+    def test_more_portuguese_sentences_with_no(self) -> None:
+        self.check([
+            ("Oportunidade no segmento financeiro com contratação PJ.", "employment_type",
+             {"value": "contract", "quote": "contratação PJ"}),
+            ("Projeto no segmento de saúde com regime CLT.", "employment_type",
+             {"value": "full_time", "quote": "regime CLT"}),
+        ], None)  # fmt: skip
 
 
 class ProfileAndMatch(ExtractCase):

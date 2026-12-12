@@ -149,15 +149,20 @@ class Source:
 
     def _list_header(self, i: int) -> str:
         """The line that introduces the list line i is an item of, folded; '' if none."""
-        if i and self.lines[i - 1][-1] == ":":
-            k = i - 1
-        elif _BULLET.match(self.lines[i]):
+        if _BULLET.match(self.lines[i]):
             # Up past the other items and the wrapped rest of an item.
             k = i - 1
             while k >= 0 and (_BULLET.match(self.lines[k]) or (k and self._wraps(k))):
                 k -= 1
         else:
-            return ""
+            # The line under a line that ends in a colon, and the plain lines after it that
+            # read as more items: short, with no full stop.
+            k = i if i and self.lines[i - 1][-1] != ":" else i - 1
+            while k >= 0 and (k == i or self.lines[k][-1] != ":"):
+                line = self.lines[k]
+                if len(line) > 80 or line[-1] in ".!?;," or _BULLET.match(line) or i - k > 12:
+                    return ""
+                k -= 1
         return _fold(self.lines[k].translate(_APOSTROPHES)) if k >= 0 else ""
 
     def around(self, found: Found) -> Context:
@@ -325,21 +330,21 @@ _CLAUSE_END = re.compile(
 _BRACKETED = re.compile(r"\([^()\n]*\)|\[[^\[\]\n]*\]")
 _SENTENCE_END = re.compile(r"[.!?]\s|\n")
 _LIST = re.compile(r"(?<![a-z0-9])(?:or|nor|ou|nem)(?![a-z0-9])")
-# "No visa sponsorship is available for this remote role": a thing that is not there for
-# the role. Any other verb keeps the scope: "no employee is permitted to work remotely".
-_NOT_THERE_FOR = re.compile(
-    r"(?<![a-z0-9])(?:is|are)\s(?:available|required|needed|necessary|offered|provided)\s"
-    r"(?:for|to|in|with)(?![a-z0-9])"
-)
 # "no" is also Portuguese for "in the", and Portuguese negates with "não", "sem" and
 # "nenhum". It is the Portuguese word after one of these words ("residentes no Rio"), before
-# one of those ("no modelo híbrido"), or in a sentence with a word that is Portuguese and
-# cannot be part of a name ("venha crescer no Nubank em uma vaga remota"). A place or a company
-# name proves nothing: "No remote work in Rio de Janeiro" is English.
+# one of those ("no modelo híbrido"), or in a clause with a word that is Portuguese ("venha
+# crescer no Nubank em uma vaga remota"). A place name proves nothing ("No remote work in Rio
+# de Janeiro"), and before an English word for a value "no" is always English, whatever else
+# the clause says ("No remote work at Nossa Caixa", "No remote work; vaga presencial").
+_AFTER_ENGLISH_NO = re.compile(
+    r"\s(?:remote|remotely|hybrid|on[\s-]?site|in[\s-]person|relocation|contract|contractors?|"
+    r"freelance|full[\s-]?time|part[\s-]?time|temporary|internship|visa|sponsorship)(?![a-z0-9])"
+)
 _PORTUGUESE = re.compile(
     r"(?<![a-z0-9])(?:voce|noss[oa]s?|uma|que|esta|nao|vagas?|trabalho|buscamos|procuramos|venha|"
     r"experiencia|modelo|formato|escritorio|presencial|atuacao|residentes|somos|temos|cliente|"
-    r"empresa|equipe|remot[oa]|hibrid[oa])(?![a-z0-9])"
+    r"empresa|equipe|remot[oa]|hibrid[oa]|oportunidade|projeto|contratacao|segmento|setor|"
+    r"desenvolvimento|area)(?![a-z0-9])"
 )
 _BEFORE_PORTUGUESE_NO = re.compile(
     r"(?<![a-z0-9])(?:residentes|trabalh(?:o|ar)|atua(?:cao|r)|presencial(?:mente)?|remot[oa]|"
@@ -366,13 +371,15 @@ def _for_negation(folded: str) -> str:
 def _is_cue(text: str, cue: re.Match[str]) -> bool:
     word = cue.group()
     if word == "no":
-        ends = [m.end() for m in _SENTENCE_END.finditer(text, 0, cue.start())]
-        stop = _SENTENCE_END.search(text, cue.end())
-        sentence = text[ends[-1] if ends else 0 : stop.start() if stop else len(text)]
+        if _AFTER_ENGLISH_NO.match(text, cue.end()):
+            return True
+        ends = [m.end() for m in _CLAUSE_END.finditer(text, 0, cue.start())]
+        stop = _CLAUSE_END.search(text, cue.end())
+        clause = text[ends[-1] if ends else 0 : stop.start() if stop else len(text)]
         return not (
             _BEFORE_PORTUGUESE_NO.search(text, 0, cue.start())
             or _AFTER_PORTUGUESE_NO.match(text, cue.end())
-            or _PORTUGUESE.search(sentence)
+            or _PORTUGUESE.search(clause)
         )
     if word == "sem":
         return not (
@@ -393,8 +400,6 @@ def _scopes(text: str, cue: re.Match[str], start: int, end: int) -> bool:
         return False
     # "non-exempt full-time position": a prefix negates the word it is attached to.
     if cue.group() == "non" and words:
-        return False
-    if cue.group() in ("no", "without") and _NOT_THERE_FOR.search(between):
         return False
     # A comma ends the clause ("no visa sponsorship, remote role") unless it separates
     # the items of a list ("no remote, hybrid or flexible work").

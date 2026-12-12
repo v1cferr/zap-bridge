@@ -196,17 +196,17 @@ not a contract role`, `no relocation to Lisbon`, `we do not pay $150,000`, `não
 - Look-alikes are not cues: `not only`, `no later than`, `not less than`, the `non-` of
   `non-exempt` for the words after it, the `SEM` of `an SEM specialist`.
 - The Portuguese `no` (`em` + `o`) is not a negation: `venha crescer no Nubank em uma vaga
-  remota` states remote. Portuguese negates with `não`, `sem` and `nenhum`. A Brazilian place or
-  company name does not make a sentence Portuguese: `No remote work in Rio de Janeiro` is
-  refused.
-- `no` keeps its scope past a verb (`no employee is permitted to work remotely`), except for a
-  thing that is not there for the role (`no visa sponsorship is available for this remote role`).
+  remota` states remote. Portuguese negates with `não`, `sem` and `nenhum`. A Brazilian place
+  name does not make a clause Portuguese, and before an English word for a value `no` is always
+  English: `No remote work in Rio de Janeiro` and `No remote work; vaga presencial` are refused.
+- `no` scopes its whole window, past a verb too: `no employee is permitted to work remotely`,
+  `no option is available for remote work`.
 
 Negation, someone else's pay and someone else's level are read in the posting, not in the quote:
 
 - in the whole sentence the quote stands in, a hard-wrapped sentence counting as one;
 - under the line that introduces a list, for a list item (`We do not offer:` above `- remote
-  work`, `1. remote work` or a plain line), and with the answer on the next line (`Remote
+  work`, `1. remote work` or short plain lines), and with the answer on the next line (`Remote
   role:` above `No`);
 - at every place the quote stands at, so `remote work` is refused when the posting says it
   once with a negation and once without. Quote the sentence you mean.
@@ -217,7 +217,11 @@ is a word window and not a parser:
 - It misses a cue more than six words before the value or before the end of a list header, a
   wrapped line that starts with a capital letter, and wording outside the lists (`remote work is
   prohibited`, `off the table`).
-- It refuses some valid values: a lower-case line under an unpunctuated line is read as the
+- It refuses, on purpose, a value that stands within six words after a `no` that denies
+  something else: `No visa sponsorship is available for this full-time position`, `No degree is
+  required for this remote role`. The two cannot be told apart from `No option is available for
+  remote work` without a parser, and not published is better than wrong.
+- It refuses some other valid values: a lower-case line under an unpunctuated line is read as the
   rest of its sentence (`No agencies please` above `fully remote`), `U.S.` is never a sentence
   end (`No relocation to the U.S. Fully remote.`), and every item under a header with a cue is
   taken as negated.
