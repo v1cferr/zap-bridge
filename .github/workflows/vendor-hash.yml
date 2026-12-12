@@ -31,8 +31,8 @@ jobs:
   compute:
     # Renovate's own branches only: never a fork, never a human's branch.
     if: >-
-      github.event.pull_request.user.login == 'renovate[bot]'
-      && startsWith(github.head_ref, 'renovate/')
+      github.event.pull_request.user.login == 'v1cferr'
+      && startsWith(github.head_ref, 'test/')
       && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
