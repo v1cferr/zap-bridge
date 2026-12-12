@@ -6,7 +6,9 @@ is even consulted, so no configuration can turn this tool into a LinkedIn scrape
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
+import unicodedata
 from urllib.parse import urlsplit
 
 from .errors import PolicyError
@@ -25,9 +27,42 @@ ATS_API_HOSTS = frozenset(
 DENIED_SUFFIXES = ("linkedin.com", "lnkd.in", "licdn.com")
 
 
+_IDNA_DOTS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
+
+
+def normalize_host(host: str) -> str:
+    """The ASCII name a resolver would look up: NFKC, IDNA, lowercase, no trailing dot.
+
+    Fullwidth letters and ideographic dots resolve to their plain forms, so the checks must
+    see what the network would see. Raises ValueError for a name IDNA cannot encode.
+    """
+    host = unicodedata.normalize("NFKC", host or "").translate(_IDNA_DOTS)
+    host = host.strip().lower().rstrip(".")
+    return host.encode("idna").decode("ascii").lower() if host else ""
+
+
 def is_denied_host(host: str) -> bool:
-    host = host.lower().rstrip(".")
-    return any(host == s or host.endswith("." + s) for s in DENIED_SUFFIXES)
+    forms = {(host or "").lower().rstrip(".")}
+    with contextlib.suppress(ValueError):
+        forms.add(normalize_host(host))
+    return any(h == s or h.endswith("." + s) for h in forms for s in DENIED_SUFFIXES)
+
+
+def valid_host_entry(entry: str) -> bool:
+    """A config allowlist entry: an exact host, or `*.` plus a name of two labels or more.
+
+    `*.com` would allowlist a whole TLD, so a wildcard needs a registrable-looking base.
+    """
+    base = entry[2:] if entry.startswith("*.") else entry
+    labels = base.split(".")
+    if not all(labels) or "*" in base or is_denied_host(base):
+        return False
+    try:
+        if normalize_host(base) != base:
+            return False
+    except ValueError:
+        return False
+    return len(labels) >= 2
 
 
 def _host_allowed(host: str, extra: tuple[str, ...]) -> bool:
@@ -47,14 +82,21 @@ def check_url(url: str, extra_hosts: tuple[str, ...] = ()) -> str:
     """Return the validated host, or raise PolicyError."""
     try:
         parts = urlsplit(url)
-        host = (parts.hostname or "").lower().rstrip(".")
+        raw = (parts.hostname or "").lower().rstrip(".")
         port = parts.port
     except ValueError as exc:
         raise PolicyError("bad_url", detail={"url": url}) from exc
-    if not host:
+    if not raw:
         raise PolicyError("bad_url", detail={"url": url})
-    if is_denied_host(host):
+    if is_denied_host(raw):
         raise PolicyError("linkedin_refused")
+    try:
+        host = normalize_host(raw)
+    except ValueError as exc:
+        raise PolicyError("bad_url", detail={"url": url}) from exc
+    if host != raw:
+        # Only the plain ASCII spelling is fetched: what was checked is what is requested.
+        raise PolicyError("bad_url", detail={"url": url})
     if parts.scheme != "https":
         raise PolicyError("scheme_refused", detail={"url": url})
     if parts.username or parts.password:

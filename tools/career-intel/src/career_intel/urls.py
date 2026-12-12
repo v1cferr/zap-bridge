@@ -22,8 +22,12 @@ def classify(url: str) -> JobUrl:
     url = url.strip()
     if "://" not in url:
         url = "https://" + url
-    parts = urlsplit(url)
-    host = (parts.hostname or "").lower()
+    try:
+        parts = urlsplit(url)
+        host = policy.normalize_host(parts.hostname or "")
+    except ValueError:
+        parts = urlsplit("https://invalid.invalid/")
+        host = ""
     segs = [s for s in parts.path.split("/") if s]
     query = parse_qs(parts.query)
 

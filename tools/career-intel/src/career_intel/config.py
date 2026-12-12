@@ -12,6 +12,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import policy
 from .errors import UsageError
 
 DEFAULT_TARGET_ROLES: dict[str, list[str]] = {
@@ -107,7 +108,10 @@ def load(path: Path | None = None) -> Config:
         cfg.share_visibility = tuple(profile.get("share_visibility", cfg.share_visibility))
 
         fetch = data.get("fetch", {})
-        cfg.careers_hosts = tuple(str(h).lower() for h in fetch.get("careers_hosts", ()))
+        cfg.careers_hosts = tuple(str(h).strip().lower() for h in fetch.get("careers_hosts", ()))
+        bad = [h for h in cfg.careers_hosts if not policy.valid_host_entry(h)]
+        if bad:
+            raise ValueError(f"careers_hosts entries refused: {bad}")
         # The floor is not configurable downwards: ~1 request per second per host.
         cfg.min_interval_s = max(1.0, float(fetch.get("min_interval_s", cfg.min_interval_s)))
         cfg.cache_ttl_s = int(fetch.get("cache_ttl_s", cfg.cache_ttl_s))
