@@ -1,7 +1,11 @@
-# Career Intelligence: architecture proposal
+# Career Intelligence: architecture
 
-Status: **proposal, nothing implemented**. Research done 2026-12-12. The owner picks one of the
-options in [Decisions for the owner](#decisions-for-the-owner) before any code is written.
+Status: **phases 1 to 3 implemented** as a skill-backed CLI, `career-intel`, in
+[`tools/career-intel`](../../tools/career-intel). The research below was done on 2026-12-12 and
+recommended a separate service with an MCP server; the owner decided otherwise the same day. The
+decisions are recorded in [Owner decisions](#owner-decisions-2026-12-12) and the resulting design
+in [Design as built](#design-as-built-skill-backed-cli). Sections written for the proposal are
+kept as the record of what was considered, and say so where a decision overrode them.
 
 ## Why this exists
 
@@ -18,6 +22,124 @@ The goal is a module that detects job URLs in WhatsApp messages, extracts the po
 source grounding, compares it with the owner's professional context, and keeps a local history
 for trend analysis — without LinkedIn credentials, without violating any platform's access
 rules, and without touching the bot's existing features.
+
+## Owner decisions (2026-12-12)
+
+| Topic      | Decision                                                                                  |
+| ---------- | ----------------------------------------------------------------------------------------- |
+| Shape      | Skill-only with scripts: a versioned CLI in this repo. No daemon, no MCP server           |
+| Sources    | Greenhouse, Lever, Ashby APIs; JobPosting JSON-LD; pasted or screenshot text              |
+| JobSpy     | Optional, Indeed and Glassdoor only, off by default; never its LinkedIn backend           |
+| LinkedIn   | Never fetched, no credentials or cookies; a link is reduced to its job id                 |
+| Profile    | New `career` scope in v1cferr/context, one note per skill, synced into the database       |
+| Results    | Short answer in the WhatsApp group; long analyses in the Orca chat; dashboard is phase 4  |
+| Storage    | SQLite, one `career.db` under `~/.local/state/career-intel` (0700)                        |
+| Extraction | By the calling agent's LLM, one verbatim quote per field, verified by the CLI             |
+| Matching   | Hybrid: deterministic per-skill score with evidence; the LLM only proposes mappings       |
+| Ambiguity  | Confirm in chat when the company to ATS match is ambiguous                                |
+| Gupy       | Paste or screenshot                                                                       |
+| Language   | Replies in pt-BR with technical terms in English                                          |
+| Priorities | Recent AI/ML/LLM Engineering, RAG, LLMOps and AI Systems Engineering roles (configurable) |
+| Never      | Invent a requirement, salary or description; apply to a job; trust fetched content        |
+
+Two of these override the proposal: the shape (the proposal recommended option B, a separate
+service with an MCP server) and JobSpy (the proposal ruled it out; the owner accepted the terms
+of use trade-off for Indeed and Glassdoor, and only for those two).
+
+## Design as built: skill-backed CLI
+
+```text
+WhatsApp message ──► zap-bridge ──► webhook ──► Orca bot (Claude run)
+                                                   │ skill: career-intel (SKILL.md)
+                                                   ▼
+                                    career-intel <subcommand>     allowed by command prefix
+                                                   │
+        ┌──────────────┬───────────────┬───────────┴───────┬──────────────────┐
+        ▼              ▼               ▼                   ▼                  ▼
+   resolve/probe    ingest-text     extract              match             trends
+   GET to an        stdin text      stdin JSON,          arithmetic over   SQL views
+   allowlisted      from a paste    each quote checked   profile_skills
+   host, or none    or screenshot   against the text
+        └──────────────┴───────────────┴─────────┬─────────┴──────────────────┘
+                                                 ▼
+                         ~/.local/state/career-intel/career.db (SQLite, WAL)
+```
+
+The policy the proposal wanted enforced by a service is enforced by the CLI instead, in code and
+under test, which is what makes the command prefix safe to allow:
+
+- **One network path.** `fetch.py` is the only module that opens a connection. It sends `GET`
+  over HTTPS to an exact host allowlist: the three ATS API hosts, plus the careers hosts the owner
+  lists in the config. Every redirect hop is checked again.
+- **LinkedIn is refused first.** `linkedin.com`, `lnkd.in` and `licdn.com` are rejected before the
+  allowlist is consulted, so listing them in the config changes nothing. `resolve` never passes a
+  LinkedIn URL to the fetcher at all: it extracts the job id and stops.
+- **No flag widens the policy.** The config path comes from the environment, not from an
+  argument. Hosts, the JobSpy switch and the profile path exist only in the config file.
+- **No file arguments.** Bulk input (pasted text, extraction JSON) arrives on stdin, so the tool
+  cannot be asked to read an arbitrary file into its output.
+- **Rate limit and cache without a daemon.** The next free slot per host is reserved in the
+  database inside a write transaction, so concurrent runs share one budget of about one request
+  per second. Responses are cached for six hours with ETag revalidation; a 404 is remembered for
+  a day so probing does not repeat itself.
+- **Untrusted text is fenced.** Output starts with a JSON object that holds only values the tool
+  computed (ids, enums, numbers, timestamps). Text from outside follows in a block fenced by a
+  random per-run nonce, with a line stating it is data.
+
+How the proposal's pieces map:
+
+| Proposal (option B)                | As built                                                  |
+| ---------------------------------- | --------------------------------------------------------- |
+| Fetcher inside a service           | `career-intel resolve`, `probe`, `board`, `refresh`       |
+| Read-only MCP tools                | CLI subcommands, allowed by the `career-intel` prefix     |
+| `POST /extract` on localhost       | `career-intel extract <job_id>`, JSON on stdin            |
+| `get_match(job_id)`                | `career-intel match <job_id>`                             |
+| Go, `modernc.org/sqlite`, own repo | Python standard library plus PyYAML, `tools/career-intel` |
+| Own flake, home-manager service    | `packages.career-intel` in this flake; nothing runs       |
+
+Python over Go: the standard library already covers HTTP, SQLite, JSON, TOML and HTML parsing, so
+the only dependency is PyYAML (profile frontmatter), and JobSpy, a Python library, plugs in
+without a second runtime. The Go module and the zap-bridge binary are untouched.
+
+### What each requirement became
+
+- **Resolution order for a LinkedIn link**: cache (`job_refs` maps the id to a stored job), then
+  ask the sender, then `probe` over the ATS boards, then a careers page through JSON-LD, then an
+  explicit "unresolved". `probe` stores nothing: it lists candidates and says whether the sender
+  must confirm.
+- **Nothing invented**: source modules map only fields the source states. `extract` rejects a
+  quote that is not a substring of the stored text, an enum whose keyword the quote lacks, and a
+  salary whose amounts, currency or period the quote does not contain. What fails stays `NULL`
+  and is printed under `not_published`.
+- **Explainable score**: `score = 100 × Σ weight × level / Σ weight` over the skills the profile
+  knows, with the job quote and the profile evidence stored per skill. A skill absent from the
+  profile is `unknown`, left out of the score and reported through `coverage`. Notes with
+  `status: draft` count but are flagged as unconfirmed.
+- **Provenance and history**: every job records its source, provenance, first and last sighting
+  and closing date; `job_field_evidence` records whether each normalized field came from the
+  source or from a verified quote; `events` records refusals and resolutions.
+- **Dedup**: `(source, external id)`, then content hash, then company, title and location across
+  sources. A changed description resets the extraction, because its quotes no longer hold.
+- **Trends**: SQL views (`v_skill_demand_monthly`, `v_role_monthly`, `v_work_mode_monthly`,
+  `v_salary_published`, `v_company_activity`, `v_posting_lifetime`) and `career-intel trends`,
+  which prints counts and the caveats that go with a small sample.
+
+### Live validation (2026-12-12)
+
+Run once by hand against real public boards, through the same fetcher the tests exercise:
+
+| Board                  | Result                                                                    |
+| ---------------------- | ------------------------------------------------------------------------- |
+| Greenhouse `anthropic` | 718 postings listed                                                       |
+| Greenhouse `scaleai`   | 162 listed; one posting resolved, company name and location structured    |
+| Lever `palantir`       | 309 listed; one resolved with work mode and employment type structured    |
+| Lever `mistral`        | 404: no public board under that slug, reported as `board_not_found`       |
+| Ashby `openai`         | 905 listed, 697 with published compensation                               |
+| Ashby `cohere`         | 116 listed; one resolved; `probe` found it by company and title           |
+| JSON-LD (two pages)    | One `JobPosting` parsed from a Lever-hosted and an Ashby-hosted page each |
+| LinkedIn link          | Reduced to its id, `needs_sender_input`, no request made                  |
+
+The recordings under `tools/career-intel/tests/fixtures` are trimmed copies of those answers.
 
 ## Current architecture summary
 
@@ -226,6 +348,9 @@ a DB file, `curl` to the ATS APIs with an allowed command prefix.
 
 ### Recommendation
 
+> Superseded: the owner chose option C, with its code versioned and tested in this repo. The
+> cons listed for option C are answered in [Design as built](#design-as-built-skill-backed-cli).
+
 **Option B.** The incident that motivates this work was a *policy* failure (unvetted fetch
 refused, LinkedIn blocked) as much as a technical one. A small, read-only, explicitly-scoped
 service is the only shape that fixes both: the classifier can allow `career-intel`'s named
@@ -236,6 +361,9 @@ bridge. The cost (one more small Go repo deployed exactly like this one) is the 
 the owner's stack already absorbs well.
 
 ## Data model sketch
+
+> The schema as built is in `tools/career-intel/src/career_intel/db.py`. It follows this sketch
+> and adds `job_field_evidence`, `job_refs`, `host_state` and the trend views.
 
 SQLite, WAL mode, one file `~/.local/state/career-intel/career.db` (0700 directory, like
 zap-bridge's state):
@@ -380,71 +508,92 @@ WhatsApp message ──► zap-bridge ──► webhook ──► Orca bot (Clau
 | ------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | Tests  | Table-driven Go tests, `-race -shuffle`, CI gate with lint, govulncheck, nix build | Same, plus recorded API fixtures (golden files) so no test touches the network |
 
-## Nix packaging and deploy plan
+## Nix packaging and deploy
 
-Mirror zap-bridge exactly:
+1. This flake exposes `packages.<system>.career-intel` (`nix/career-intel.nix`,
+   `buildPythonApplication` on nixpkgs' Python, PyYAML as the only dependency). Its check phase
+   runs ruff and the unit tests.
+2. dotfiles add the package to `home.packages`. There is no service, no secret and no state
+   outside `~/.local/state/career-intel`. The existing home-manager and NixOS modules of
+   zap-bridge are unchanged.
+3. The owner copies `tools/career-intel/skill/SKILL.md` into
+   `~/.orca/bots/zapfast/skills/career-intel/` and allows the `career-intel` command prefix in the
+   bot's permissions. An optional `~/.config/career-intel/config.toml` lists careers hosts,
+   followed boards and target roles (`tools/career-intel/config.example.toml`).
+4. JobSpy: `career-intel.override { withJobSpy = true; }` adds [`python-jobspy`][jobspy-nix] from
+   nixpkgs, and `[jobspy] enabled = true` in the config turns the source on. Both are needed.
 
-1. New repo `v1cferr/career-intel`: Go module, `flake.nix` with `buildGoModule`
-   (`vendorHash` pinned), `nix/hm-module.nix` exposing `services.career-intel` (user service,
-   `ExecStart`, loopback listen, state dir), `nix/options.nix` for config.
-2. dotfiles: `modules/home/services/career-intel.nix` imports the flake input, enables the
-   service; `flake.lock` pins it; Renovate bumps it. No secrets needed at all (keyless APIs) —
-   simpler than zap-bridge.
-3. The MCP server is the same binary (`career-intel mcp`, stdio), registered in the Orca bot's
-   MCP config declaratively; the skill lands in `~/.orca/bots/zapfast/skills/career-intel/`.
-4. If JobSpy is ever wanted for non-LinkedIn boards, nixpkgs already has
-   [`python3Packages.python-jobspy`][jobspy-nix] — a separate, owner-approved decision.
+## Tests
 
-## Test plan
+- **Unit**: URL classification (LinkedIn shapes, each ATS, careers pages); normalizers; the quote
+  verifier and the salary checks; dedup; profile sync against the contract; the score against a
+  hand-computed value.
+- **Fixtures**: trimmed recordings of real Greenhouse, Lever and Ashby answers and of a real
+  JSON-LD block. Parsers are tested only against them.
+- **Integration**: the CLI in-process over a fake transport and clock, end to end: resolve,
+  extract, sync, match, trends; the LinkedIn path through `probe` and through pasted text.
+- **Policy**: LinkedIn refused in every shape and never reaching the transport; a redirect off
+  the allowlist refused without requesting the target; the rate limit honoured and its floor not
+  configurable; ungrounded fields rejected and left `NULL`; JobSpy off by default and unable to
+  reach LinkedIn even when enabled.
+- **CI**: the `nix` job builds `.#career-intel`, whose check phase runs all of the above, and
+  `nix flake check` builds it again as a flake check. No test touches the network.
 
-- **Unit**: URL detection/classification (LinkedIn, each ATS, careers pages); normalizers
-  (salary strings, work mode, seniority); quote verifier (exact match, offset mapping,
-  rejection of near-misses and invented text); dedup (same job two sources, reposts); scoring
-  (hand-built profiles × hand-built jobs with expected evidence).
-- **Fixtures**: recorded JSON from each ATS API and real JSON-LD blocks as golden files;
-  parsers tested only against fixtures, never live (CI stays hermetic, like today).
-- **Integration**: service against `httptest` servers replaying fixtures end-to-end
-  (resolve → persist → extract write-back → match); MCP tools exercised over stdio.
-- **Policy tests**: fetcher refuses non-allowlisted hosts (including `linkedin.com`), refuses
-  redirects off-allowlist, honors rate limit; write endpoint rejects ungrounded fields.
-- **CI**: same gate as zap-bridge (gofmt, vet, `go test -race -shuffle=on`, golangci-lint,
-  govulncheck, `nix build`, `nix flake check`).
+## Limitations
 
-## Known limitations
+- **LinkedIn links need the sender.** The tool gets a job id from the link and nothing else. With
+  no company and title, or paste, or screenshot, the posting stays unresolved, and short
+  `lnkd.in` links carry no id at all.
+- **Careers pages need an owner-approved host.** JSON-LD is read only from hosts listed in
+  `fetch.careers_hosts`. An unlisted company page is refused, and the path is a paste.
+  Pages that build their JSON-LD in the browser have nothing to read: the tool runs no JavaScript.
+- **Only three ATSs.** Greenhouse, Lever and Ashby. SmartRecruiters, Recruitee, Workable,
+  Workday, iCIMS and Gupy are not implemented; Gupy and the others go through paste or screenshot.
+  Lever's EU instance resolves from a link but is not covered by `probe`.
+- **The probe guesses slugs.** It tries the company name joined, hyphenated and by its first
+  word. A company whose board slug is unrelated to its name is not found, and a first-word match
+  can be another company, which is why it always asks for confirmation.
+- **Company names.** Lever and Ashby publish only the board slug, so the company is stored under
+  the slug unless the sender or the config gives its name. Cross-source dedup depends on that name.
+- **Extraction quality is the calling model's.** The CLI proves that a quote exists and that a
+  mechanical value is stated by it. It cannot prove that a quote was classified well (required
+  against nice to have) or mapped to the right skill, nor that nothing was missed.
+- **Keyword checks are narrow.** Seniority, work mode and employment type are accepted only when
+  the quote contains one of a fixed list of English or Portuguese words. A posting that implies
+  seniority through years of experience stays "not published", by design.
+- **Salary is sparse and partly unstructured.** Greenhouse states no period, and differing
+  per-location ranges are not merged. Ashby's summary can span several tiers. Most postings
+  publish nothing, so salary trends describe a minority.
+- **The score is simple.** Fixed weights and level values, no notion of years, no partial credit
+  between related skills. `unknown` skills lower `coverage`, not the score, so a high score with
+  low coverage means little. Skill keys are proposed by the model: two runs may name one skill
+  differently unless the profile's keys are reused.
+- **Trends need data.** Views count what was stored. Until boards are followed with `refresh` for
+  months, they are counts of a small sample. Closing dates are only as precise as the refresh
+  interval, and only ATS boards can be seen closing.
+- **Profile privacy is coarse.** `match --audience group` withholds evidence from notes outside
+  `share_visibility`, but skill names and levels are still shown.
+- **JobSpy is unverified live.** Its mapping was checked against the library's code and a fake,
+  not against Indeed or Glassdoor, and those sites change without notice. It makes its own
+  requests, outside this tool's allowlist and cache; only the pause between searches applies.
+- **No concurrency beyond SQLite.** Runs serialize on the database lock. Fine for one bot.
+- **Prompt injection is contained, not solved.** The nonce fence and the instructions in the
+  skill reduce the risk; the real limit is that the flow has no outbound channel except the group.
 
-- A LinkedIn job id alone is often **unresolvable** without the sender's help; the module is
-  honest about it rather than magical. Postings on ATSs with no public API (Gupy — common in
-  Brazil — iCIMS, Workday without a public feed) need path 2 (paste/screenshot).
-- Salary is published for a minority of postings; trend analytics over salary will be sparse.
-- Org-slug probing can mismatch companies with ambiguous names; a confirmation step ("found
-  Acme on Greenhouse — this one?") is needed before persisting.
-- Skill taxonomy normalization is opinionated and will need owner curation (a small YAML
-  taxonomy in the repo, or notes in v1cferr/context).
-- Trends need months of data before they say anything; early reports should show counts, not
-  conclusions.
-- Workable's public API status is unverified; RemoteOK requires attribution.
+## Phases
 
-## Phased implementation plan
-
-1. **Fetch + store (no LLM)**: repo scaffold, fetcher for Greenhouse/Lever/Ashby +
-   JSON-LD, SQLite schema, dedup, cache, `career-intel fetch/show` CLI, fixtures + CI, Nix
-   module, deployed as a user service. Exit: an ATS URL pasted in chat gets stored and echoed
-   back normalized.
-2. **MCP + skill + extraction**: stdio MCP server (read-only tools), write-back endpoint with
-   quote verification, Orca permission allowlist, `career-intel` bot skill, WhatsApp reply
-   format. Exit: the two LinkedIn links from 2026-12-12, re-sent, produce either a resolved
-   posting (via sender-assisted path) or an honest unresolved answer — no classifier refusal.
-3. **Profile + matching**: `career` scope/export in v1cferr/context, `profile_skills` sync,
-   deterministic scoring + evidence, gap analysis in the reply, prioritization of AI/ML/LLM
-   engineering roles (owner's target list as config).
-4. **Trends + extras**: SQL views, monthly summary command (`/zap tendências`), optional
-   SmartRecruiters/Recruitee/Remotive sources, optional dashboard (static HTML or Orca chat
-   visual), optional DuckDB export for heavier analysis.
-
-Each phase lands as reviewed commits in its own repo with the usual incremental-commit rule;
-nothing in zap-bridge changes in any phase.
+1. **Fetch and store**: done. Fetcher, three ATS sources, JSON-LD, schema, dedup, cache.
+2. **Skill and extraction**: done. CLI, grounded write-back, the skill draft, the reply format.
+   The MCP server of the proposal was dropped with the shape decision.
+3. **Profile and matching**: done. Profile sync from the `career` scope, deterministic score,
+   target-role tagging.
+4. **Trends and extras**: basic trend views and `career-intel trends` are done. Still open:
+   a monthly summary command, more ATS sources, a dashboard, a DuckDB export.
 
 ## Decisions for the owner
+
+> Answered on 2026-12-12: 1c (with the code versioned here), 2a, 3a, 4a, 5a, 6a and 7a with a
+> new `career` scope. See [Owner decisions](#owner-decisions-2026-12-12).
 
 1. **Architecture shape** — (a) module inside zap-bridge; (b) **separate `career-intel`
    service + read-only MCP server (recommended)**; (c) skill-only with scripts.
@@ -467,6 +616,10 @@ nothing in zap-bridge changes in any phase.
    source of truth).
 
 ## Open questions for the owner
+
+> Answered on 2026-12-12: groups only, as today; a new `career` scope; confirmation in chat is
+> acceptable; JobSpy for Indeed and Glassdoor only, optional; paste is enough for Gupy; pt-BR
+> with technical terms in English.
 
 1. Where does the career flow run — in a group (visible to members, quota applies) or in a
    direct chat with the bot? zap-bridge currently serves only groups.
