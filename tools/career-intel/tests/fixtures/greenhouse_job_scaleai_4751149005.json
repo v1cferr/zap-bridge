@@ -1,0 +1,61 @@
+{
+ "absolute_url": "https://job-boards.greenhouse.io/scaleai/jobs/4751149005",
+ "data_compliance": [
+  {
+   "type": "gdpr",
+   "requires_consent": false,
+   "requires_processing_consent": false,
+   "requires_retention_consent": false,
+   "retention_period": null,
+   "demographic_data_consent_applies": false
+  }
+ ],
+ "internal_job_id": 4462369005,
+ "location": {
+  "name": "Kuwait City, Kuwait"
+ },
+ "metadata": [
+  {
+   "id": 7904378005,
+   "name": "Domain",
+   "value": null,
+   "value_type": "multi_select"
+  },
+  {
+   "id": 9832886005,
+   "name": "External Department",
+   "value": "Engineering",
+   "value_type": "single_select"
+  }
+ ],
+ "id": 4751149005,
+ "updated_at": "2026-11-18T19:40:55-05:00",
+ "requisition_id": "GH-2420",
+ "title": "Senior Applied AI Engineer",
+ "pay_input_ranges": [],
+ "company_name": "Scale AI",
+ "first_published": "2026-11-10T09:48:49-05:00",
+ "language": "en",
+ "application_deadline": null,
+ "content": "&lt;h3 id=&quot;about-the-role&quot; data-lfile-container=&quot;5d0e7d02-a82a-4f72-b339-d4dd8e167a5f&quot; data-pm-slice=&quot;1 1 []&quot;&gt;About the role&lt;/h3&gt;\n&lt;p&gt;Scale&#39;s Global Public Sector team is focused on using AI to address critical challenges facing the public sector around the world. As a Senior Applied AI Engineer, you&#39;ll own the AI behaviour of production systems our clients depend on, including the agents, evaluations, and backend integration behind them. You&#39;ll lead delivery for your workstream and act as the technical point of contact for clients on how their AI performs on live data.&lt;/p&gt;\n&lt;h3 id=&quot;what-youll-do&quot;&gt;What you&#39;ll do&lt;/h3&gt;\n&lt;ul&gt;\n&lt;li&gt;Own the AI layer of production systems for public sector clients, including agents, model integration, and the backend services they run on&lt;/li&gt;\n&lt;li&gt;Build production agents from established architectural patterns, with reliable tool calling, guardrails, and observability&lt;/li&gt;\n&lt;li&gt;Select and adapt established evaluation methods, and design new evaluations for client-specific risks where the use case requires them&lt;/li&gt;\n&lt;li&gt;Apply context engineering, retrieval-augmented generation, model adaptation, or inference optimisation where the use case calls for them&lt;/li&gt;\n&lt;li&gt;Investigate regressions in the systems you own, lead root-cause analysis, and implement preventative changes&lt;/li&gt;\n&lt;li&gt;Lead project planning for your workstream and manage client expectations on scope, risk, and delivery&lt;/li&gt;\n&lt;li&gt;Codify recurring client work into reusable tooling, evaluation components, or guidance that other engineers adopt&lt;/li&gt;\n&lt;li&gt;Mentor engineers through code review, pairing, and delegated ownership&lt;/li&gt;\n&lt;/ul&gt;\n&lt;h3 id=&quot;what-we-look-for&quot;&gt;What we look for&lt;/h3&gt;\n&lt;ul&gt;\n&lt;li&gt;Backend engineering experience, with a track record of taking AI/ML systems into production and keeping them reliable&lt;/li&gt;\n&lt;li&gt;Experience owning the AI behaviour of a production system end to end, rather than delivering a component scoped by another team&lt;/li&gt;\n&lt;li&gt;Experience designing evaluations that tie model behaviour to real-world outcomes, and using them to catch regressions&lt;/li&gt;\n&lt;li&gt;Experience leading root-cause analysis on a production AI or ML system&lt;/li&gt;\n&lt;li&gt;Comfort working directly with clients, including explaining model behaviour and trade-offs to non-technical stakeholders&lt;/li&gt;\n&lt;li&gt;Experience handling regulated or sensitive data and designing for auditability; sovereign or on-premise deployment experience is valuable&lt;/li&gt;\n&lt;/ul&gt;\n&lt;h3 id=&quot;where-this-role-sits&quot;&gt;Where this role sits&lt;/h3&gt;\n&lt;p&gt;Your primary accountability covers production AI behaviour, its backend integration, and the evaluation required for a specific customer. Senior Full-Stack Engineers own the complete user-facing application and its infrastructure. ML Research Engineers lead novel agent architecture and the benchmark methodology used across accounts. The roles work together on agents and evaluation, with accountability set by the scope of the problem.&lt;/p&gt;&lt;div class=&quot;content-conclusion&quot;&gt;&lt;p&gt;&lt;strong&gt;&lt;em&gt;PLEASE NOTE:&amp;nbsp;&lt;/em&gt;&lt;/strong&gt;&lt;em&gt;Our policy requires a 90-day waiting period before reconsidering candidates for the same role. This allows us to ensure a fair and thorough evaluation of all applicants.&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;strong&gt;About Us:&lt;/strong&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;At Scale, our mission is to develop reliable AI systems for the world&#39;s most important decisions. Our products provide the high-quality data and full-stack technologies that power the world&#39;s leading models, and help enterprises and governments build, deploy, and oversee AI applications that deliver real impact. We work closely with industry leaders like Meta, &lt;/em&gt;&lt;em&gt;Ernst&lt;/em&gt;&lt;em&gt; &lt;/em&gt;&lt;em&gt;&amp;amp;&lt;/em&gt;&lt;em&gt; Young, Mayo Clinic, Time Inc., the Government of Qatar, and U.S. government agencies including the Army and Air Force. We are expanding our team to accelerate the development of AI applications.&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;We believe that everyone should be able to bring their whole selves to work, which is why we are proud to be an inclusive and equal opportunity workplace. We are committed to equal employment opportunity regardless of race, color, ancestry, religion, sex, national origin, sexual orientation, age, citizenship, marital status, disability status, gender identity or Veteran status.&amp;nbsp;&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;We are committed to working with and providing reasonable accommodations to applicants with physical and mental disabilities. If you need assistance and/or a reasonable accommodation in the application or recruiting process due to a disability, please contact us at accommodations@scale.com. Please see the United States Department of Labor&#39;s &lt;/em&gt;&lt;a href=&quot;https://www.eeoc.gov/sites/default/files/2023-06/22-088_EEOC_KnowYourRights6.12ScreenRdr.pdf&quot;&gt;&lt;em&gt;Know Your Rights poster&lt;/em&gt;&lt;/a&gt;&lt;em&gt; for additional information.&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;We comply with the United States Department of Labor&#39;s &lt;/em&gt;&lt;em&gt;Pay Transparency provision&lt;/em&gt;&lt;em&gt;.&amp;nbsp;&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;&lt;strong&gt;PLEASE NOTE: &lt;/strong&gt;We collect, retain and use personal data for our professional business purposes, including notifying you of job opportunities that may be of interest and sharing with our affiliates. We limit the personal data we collect to that which we believe is appropriate and necessary to manage applicants’ needs, provide our services, and comply with applicable laws. Any information we collect in connection with your application will be treated in accordance with our internal policies and programs designed to protect personal data. Please see our &lt;a href=&quot;https://scale.com/legal/privacy&quot; target=&quot;_blank&quot;&gt;privacy policy&lt;/a&gt; for additional information.&lt;/em&gt;&lt;/p&gt;&lt;/div&gt;",
+ "departments": [
+  {
+   "id": 4140827005,
+   "name": "GPS Engineering",
+   "child_ids": [],
+   "parent_id": 4136577005
+  }
+ ],
+ "offices": [
+  {
+   "id": 4067265005,
+   "name": "Kuwait City, Kuwait",
+   "location": null,
+   "child_ids": [],
+   "parent_id": 4047611005
+  }
+ ],
+ "ai_disclaimer": null,
+ "include_ai_disclaimer": false,
+ "ai_opt_out_request_url": "http://app5.greenhouse.io/ai_opt_out_request/job_post/4751149005/ai_opt_out"
+}
