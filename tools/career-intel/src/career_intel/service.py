@@ -625,6 +625,11 @@ class App:
             "skill_demand_absent_from_profile": outside[:25],
         }
 
+    def _inbox(self) -> Any:
+        inbox = self.config.state_dir / "inbox"
+        inbox.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return inbox
+
     def status(self) -> tuple[dict, Any]:
         q = self.conn.execute
         counts = {
@@ -647,6 +652,8 @@ class App:
         trusted = {
             "ok": True,
             "db": str(self.config.db_path),
+            # Where the agent writes request files for --input. Created here if missing.
+            "inbox": str(self._inbox()),
             "counts": counts,
             "unresolved_linkedin_ids": unresolved,
             "allowed_hosts": sorted(ATS_API_HOSTS) + sorted(self.config.careers_hosts),
