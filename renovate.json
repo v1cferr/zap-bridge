@@ -1,0 +1,33 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "schedule": ["before 8am on monday"],
+  "timezone": "America/Sao_Paulo",
+  "nix": {
+    "enabled": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 8am on monday"]
+  },
+  "packageRules": [
+    {
+      "groupName": "Go modules",
+      "matchManagers": ["gomod"]
+    },
+    {
+      "groupName": "GitHub Actions",
+      "matchManagers": ["github-actions"],
+      "pinDigests": true
+    },
+    {
+      "groupName": "Nix flake inputs",
+      "matchManagers": ["nix"]
+    },
+    {
+      "description": "Automerge patch and digest updates once the required checks pass",
+      "matchUpdateTypes": ["patch", "digest", "pinDigest", "lockFileUpdate"],
+      "automerge": true
+    }
+  ]
+}

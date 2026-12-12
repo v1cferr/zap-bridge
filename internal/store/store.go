@@ -119,7 +119,7 @@ func (s *Store) List(ctx context.Context, q ListQuery) ([]Message, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []Message{}
 	for rows.Next() {
 		m, err := scan(rows)

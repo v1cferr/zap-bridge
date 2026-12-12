@@ -1,0 +1,27 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - errcheck
+    - gosec
+    - govet
+    - ineffassign
+    - misspell
+    - revive
+    - staticcheck
+    - unused
+  exclusions:
+    rules:
+      # Tests only read back files they created under t.TempDir(), so a
+      # variable path is not an inclusion risk there.
+      - path: _test\.go$
+        linters:
+          - gosec
+        text: "G304"
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

@@ -14,7 +14,7 @@ func TestSaveGetList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 
 	base := time.Unix(1_700_000_000, 0).UTC()
 	for i, id := range []string{"A", "B", "C"} {

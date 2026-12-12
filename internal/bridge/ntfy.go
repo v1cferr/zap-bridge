@@ -59,7 +59,7 @@ func (n *Ntfy) Publish(ctx context.Context, title, message string) error {
 	if err != nil {
 		return fmt.Errorf("ntfy post: %w", unwrapURLError(err))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("ntfy returned %s", resp.Status)

@@ -9,11 +9,11 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 )
 
-func waitReturns(s *Settler, quiet, max time.Duration) <-chan time.Duration {
+func waitReturns(s *Settler, quiet, maxWait time.Duration) <-chan time.Duration {
 	done := make(chan time.Duration, 1)
 	start := time.Now()
 	go func() {
-		s.Wait(context.Background(), quiet, max)
+		s.Wait(context.Background(), quiet, maxWait)
 		done <- time.Since(start)
 	}()
 	return done
