@@ -57,8 +57,8 @@ WhatsApp message ──► zap-bridge ──► webhook ──► Orca bot (Clau
         ┌──────────────┬───────────────┬───────────┴───────┬──────────────────┐
         ▼              ▼               ▼                   ▼                  ▼
    resolve/probe    ingest-text     extract              match             trends
-   GET to an        stdin text      stdin JSON,          arithmetic over   SQL views
-   allowlisted      from a paste    each quote checked   profile_skills
+   GET to an        stdin JSON      stdin JSON,          arithmetic over   counts over
+   allowlisted      from a paste    each quote checked   profile_skills    a time window
    host, or none    or screenshot   against the text
         └──────────────┴───────────────┴─────────┬─────────┴──────────────────┘
                                                  ▼
@@ -66,25 +66,40 @@ WhatsApp message ──► zap-bridge ──► webhook ──► Orca bot (Clau
 ```
 
 The policy the proposal wanted enforced by a service is enforced by the CLI instead, in code and
-under test, which is what makes the command prefix safe to allow:
+under test, which is what makes the command prefix safe to allow, as long as the harness refuses
+compound commands (a prefix rule that approves `career-intel ...; anything` approves anything):
+
+- **No text on the command line.** A URL, a company name, a title, pasted text and every quote
+  reach the tool inside one JSON object on stdin, which the agent writes to a file with its file
+  tool. Arguments are integers and fixed flags. The first skill draft used a heredoc with a
+  fixed delimiter and quoted arguments; a pasted line equal to the delimiter, or a name with a
+  quote in it, ended the quoting and ran as shell. The interface no longer has that shape.
 
 - **One network path.** `fetch.py` is the only module that opens a connection. It sends `GET`
   over HTTPS to an exact host allowlist: the three ATS API hosts, plus the careers hosts the owner
   lists in the config. Every redirect hop is checked again.
 - **LinkedIn is refused first.** `linkedin.com`, `lnkd.in` and `licdn.com` are rejected before the
   allowlist is consulted, so listing them in the config changes nothing. `resolve` never passes a
-  LinkedIn URL to the fetcher at all: it extracts the job id and stops.
+  LinkedIn URL to the fetcher at all: it extracts the job id and stops. Hosts are normalized
+  (NFKC, IDNA, lower case, trailing dot) before both checks, a URL spelled with non-ASCII
+  look-alikes is refused outright, and a wildcard entry must keep two labels.
 - **No flag widens the policy.** The config path comes from the environment, not from an
   argument. Hosts, the JobSpy switch and the profile path exist only in the config file.
-- **No file arguments.** Bulk input (pasted text, extraction JSON) arrives on stdin, so the tool
-  cannot be asked to read an arbitrary file into its output.
+- **No file arguments.** Input arrives on stdin, so the tool cannot be asked to read an
+  arbitrary file into its output.
 - **Rate limit and cache without a daemon.** The next free slot per host is reserved in the
   database inside a write transaction, so concurrent runs share one budget of about one request
   per second. Responses are cached for six hours with ETag revalidation; a 404 is remembered for
-  a day so probing does not repeat itself.
+  a day so probing does not repeat itself. The cache and the event log are pruned on write.
 - **Untrusted text is fenced.** Output starts with a JSON object that holds only values the tool
-  computed (ids, enums, numbers, timestamps). Text from outside follows in a block fenced by a
-  random per-run nonce, with a line stating it is data.
+  computed (ids, enums, numbers, timestamps) and messages from a fixed vocabulary. Text from
+  outside follows in a block fenced by a random per-run nonce, with a line stating it is data.
+  That includes error details: a redirect target, a `Retry-After` that is not a number, a JobSpy
+  exception and an unknown payload key never appear in the first object. Malformed upstream
+  data is an `upstream` error like any other, and non-finite numbers are rejected.
+- **The audience is not the agent's choice.** `match`, `profile` and `trends` answer for a group
+  by default. The owner view needs the fixed flag `--owner-chat`, which the skill passes only for
+  a run started from the owner's private Orca chat.
 
 How the proposal's pieces map:
 
@@ -93,6 +108,7 @@ How the proposal's pieces map:
 | Fetcher inside a service           | `career-intel resolve`, `probe`, `board`, `refresh`       |
 | Read-only MCP tools                | CLI subcommands, allowed by the `career-intel` prefix     |
 | `POST /extract` on localhost       | `career-intel extract <job_id>`, JSON on stdin            |
+| Tool arguments                     | one JSON request on stdin per command, no text in argv    |
 | `get_match(job_id)`                | `career-intel match <job_id>`                             |
 | Go, `modernc.org/sqlite`, own repo | Python standard library plus PyYAML, `tools/career-intel` |
 | Own flake, home-manager service    | `packages.career-intel` in this flake; nothing runs       |
@@ -107,22 +123,35 @@ without a second runtime. The Go module and the zap-bridge binary are untouched.
   ask the sender, then `probe` over the ATS boards, then a careers page through JSON-LD, then an
   explicit "unresolved". `probe` stores nothing: it lists candidates and says whether the sender
   must confirm.
-- **Nothing invented**: source modules map only fields the source states. `extract` rejects a
-  quote that is not a substring of the stored text, an enum whose keyword the quote lacks, and a
-  salary whose amounts, currency or period the quote does not contain. What fails stays `NULL`
-  and is printed under `not_published`.
+- **Nothing invented**: source modules map only fields the source states. `extract` accepts a
+  quote only when it is whole words and whole numbers of the title or the description, and only
+  when the quote states the value: an enum keyword as a token in a context that means it (not
+  `remote sensing`, `internal tools` or `senior leadership`), a location beside a location cue,
+  a salary that is one currency-marked amount or range with a pay cue, read one way by its
+  separators, with `min` first and `max` last. A requirement keeps its skill only if the quote
+  names the key or an alias, and its kind only if the posting presents it that way. What fails
+  stays `NULL`, is printed under `not_published` and carries a reason code.
 - **Explainable score**: `score = 100 × Σ weight × level / Σ weight` over the skills the profile
-  knows, with the job quote and the profile evidence stored per skill. A skill absent from the
-  profile is `unknown`, left out of the score and reported through `coverage`. Notes with
-  `status: draft` count but are flagged as unconfirmed.
+  has assessed, with the job quote and the profile evidence stored per skill. A skill absent from
+  the profile, or present with level `unknown`, is `unknown`: left out of the score and reported
+  through `coverage`. Notes with `status: draft`, or with no status, count but are flagged as
+  unconfirmed.
+- **Profile privacy**: for a group, a note whose visibility is not in `share_visibility` shows
+  the skill name and the have/partial/gap/unknown status, never its level, draft flag or
+  evidence. The owner's chat sees every note.
 - **Provenance and history**: every job records its source, provenance, first and last sighting
   and closing date; `job_field_evidence` records whether each normalized field came from the
   source or from a verified quote; `events` records refusals and resolutions.
-- **Dedup**: `(source, external id)`, then content hash, then company, title and location across
-  sources. A changed description resets the extraction, because its quotes no longer hold.
-- **Trends**: SQL views (`v_skill_demand_monthly`, `v_role_monthly`, `v_work_mode_monthly`,
-  `v_salary_published`, `v_company_activity`, `v_posting_lifetime`) and `career-intel trends`,
-  which prints counts and the caveats that go with a small sample.
+- **Dedup**: `(source, external id)` identifies a posting; a JSON-LD page is keyed by its path
+  and its query without tracking parameters, so `?id=1` and `?id=2` are two postings. A duplicate
+  is only ever another source's copy: same text or same company and title, with locations that
+  do not disagree. One board listing a role in two cities keeps both. A changed description
+  resets the extraction, because its quotes no longer hold; changed structured fields (salary,
+  location, URL) are written even when the description is the same.
+- **Trends**: `career-intel trends` counts over `v_jobs` inside one `--months` window that every
+  view honours, resolves skill aliases through the profile the way `match` does, and prints the
+  caveats that go with a small sample. `v_role_monthly` and `v_work_mode_monthly` remain as
+  views.
 
 ### Live validation (2026-12-12)
 
@@ -528,6 +557,11 @@ WhatsApp message ──► zap-bridge ──► webhook ──► Orca bot (Clau
 - **Unit**: URL classification (LinkedIn shapes, each ATS, careers pages); normalizers; the quote
   verifier and the salary checks; dedup; profile sync against the contract; the score against a
   hand-computed value.
+- **Adversarial**: every value the independent review got stored from a quote that did not state
+  it (mid-word slices, `internal` for an internship, funding and headcount as salary, a currency
+  code inside a word, the upper bound as the floor) is a rejection test; so are malformed
+  upstream answers, look-alike hosts, sender text aimed at the trusted object and a skill file
+  that must contain no heredoc and no quoted argument.
 - **Fixtures**: trimmed recordings of real Greenhouse, Lever and Ashby answers and of a real
   JSON-LD block. Parsers are tested only against them.
 - **Integration**: the CLI in-process over a fake transport and clock, end to end: resolve,
@@ -535,7 +569,7 @@ WhatsApp message ──► zap-bridge ──► webhook ──► Orca bot (Clau
 - **Policy**: LinkedIn refused in every shape and never reaching the transport; a redirect off
   the allowlist refused without requesting the target; the rate limit honoured and its floor not
   configurable; ungrounded fields rejected and left `NULL`; JobSpy off by default and unable to
-  reach LinkedIn even when enabled.
+  reach LinkedIn even when enabled; the group view never carrying what a private note says.
 - **CI**: the `nix` job builds `.#career-intel`, whose check phase runs all of the above, and
   `nix flake check` builds it again as a flake check. No test touches the network.
 
@@ -555,12 +589,19 @@ WhatsApp message ──► zap-bridge ──► webhook ──► Orca bot (Clau
   can be another company, which is why it always asks for confirmation.
 - **Company names.** Lever and Ashby publish only the board slug, so the company is stored under
   the slug unless the sender or the config gives its name. Cross-source dedup depends on that name.
-- **Extraction quality is the calling model's.** The CLI proves that a quote exists and that a
-  mechanical value is stated by it. It cannot prove that a quote was classified well (required
-  against nice to have) or mapped to the right skill, nor that nothing was missed.
-- **Keyword checks are narrow.** Seniority, work mode and employment type are accepted only when
-  the quote contains one of a fixed list of English or Portuguese words. A posting that implies
-  seniority through years of experience stays "not published", by design.
+- **Extraction quality is the calling model's.** The CLI proves that a quote exists, that a
+  mechanical value is stated by it, that a mapped skill is named in it and that an optional
+  marker was not ignored. It cannot prove that nothing was missed, nor that an unmarked
+  requirement is really required.
+- **The verifier is narrow on purpose.** Values are accepted only through fixed English and
+  Portuguese patterns, so true statements phrased another way are rejected and stay "not
+  published": seniority implied by years of experience, a location with no cue word, a salary
+  with no word that makes it pay, a two-letter skill quoted alone outside a list. It is still
+  pattern matching: a sentence built to satisfy a pattern while meaning something else would
+  pass, and a posting's own text may lie.
+- **The prefix rule depends on the harness.** The tool takes no text in arguments, but a harness
+  that approves compound commands by their first word approves the rest too. That has to be
+  refused where the permission is granted.
 - **Salary is sparse and partly unstructured.** Greenhouse states no period, and differing
   per-location ranges are not merged. Ashby's summary can span several tiers. Most postings
   publish nothing, so salary trends describe a minority.
@@ -571,11 +612,15 @@ WhatsApp message ──► zap-bridge ──► webhook ──► Orca bot (Clau
 - **Trends need data.** Views count what was stored. Until boards are followed with `refresh` for
   months, they are counts of a small sample. Closing dates are only as precise as the refresh
   interval, and only ATS boards can be seen closing.
-- **Profile privacy is coarse.** `match --audience group` withholds evidence from notes outside
-  `share_visibility`, but skill names and levels are still shown.
+- **Profile privacy has a floor.** A group never sees the level, draft flag or evidence of a
+  private note, but it does see the skill name and whether it is have, partial, gap or unknown,
+  and the score: that is the owner's decision, and it is a coarse reading of the level. The
+  owner view depends on the skill passing `--owner-chat` only in the owner's chat; the tool
+  cannot see where its output goes.
 - **JobSpy is unverified live.** Its mapping was checked against the library's code and a fake,
   not against Indeed or Glassdoor, and those sites change without notice. It makes its own
-  requests, outside this tool's allowlist and cache; only the pause between searches applies.
+  requests, outside this tool's allowlist and cache; only the pause between searches applies, so
+  "about one request per second" does not describe it.
 - **No concurrency beyond SQLite.** Runs serialize on the database lock. Fine for one bot.
 - **Prompt injection is contained, not solved.** The nonce fence and the instructions in the
   skill reduce the risk; the real limit is that the flow has no outbound channel except the group.
