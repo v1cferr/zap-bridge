@@ -1,0 +1,114 @@
+name: vendorHash
+
+# Renovate's hosted app cannot run commands after an upgrade, so its Go module
+# pull requests arrive with a stale vendorHash in nix/package.nix and fail the
+# required `nix` check. This recomputes the hash and commits it to the Renovate
+# branch.
+#
+# The push uses the VENDOR_HASH_DEPLOY_KEY secret (a write deploy key) when it
+# is set, because GitHub holds the pull_request runs caused by a GITHUB_TOKEN
+# push until a person approves them, and checks from a workflow_dispatch run do
+# not count toward required status checks. Without the secret the fix is still
+# pushed, with GITHUB_TOKEN, and the runs wait for "Approve workflows to run".
+on:
+  pull_request:
+    paths:
+      - go.mod
+      - go.sum
+      - flake.lock
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  # The deploy key push starts this workflow again while the first run is
+  # finishing: let it finish instead of marking it cancelled.
+  cancel-in-progress: false
+
+jobs:
+  # Runs Nix on the branch with a read-only token: nothing from the branch
+  # executes next to a credential that can write.
+  compute:
+    # Renovate's own branches only: never a fork, never a human's branch.
+    if: >-
+      github.event.pull_request.user.login == 'renovate[bot]'
+      && startsWith(github.head_ref, 'renovate/')
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      hash: ${{ steps.hash.outputs.hash }}
+      changed: ${{ steps.hash.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      # The deploy key push triggers this workflow again: stop here, the fix
+      # commit never needs fixing.
+      - name: Skip when the head commit is already the hash fix
+        id: guard
+        run: |
+          if [ "$(git log -1 --format=%ae)" = "41898282+github-actions[bot]@users.noreply.github.com" ]; then
+            echo "The head commit is the vendorHash fix, nothing to do."
+            echo "skip=true" >>"$GITHUB_OUTPUT"
+          fi
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        if: steps.guard.outputs.skip != 'true'
+      - name: Recompute vendorHash
+        id: hash
+        if: steps.guard.outputs.skip != 'true'
+        run: ./scripts/update-vendor-hash.sh
+
+  # Holds the write credential and runs no code from the branch: it only
+  # writes the hash computed above and pushes it.
+  commit:
+    needs: compute
+    if: needs.compute.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # push the fix commit when there is no deploy key
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          # Empty when the secret is not set: checkout then keeps GITHUB_TOKEN.
+          ssh-key: ${{ secrets.VENDOR_HASH_DEPLOY_KEY }}
+      - name: Commit the new vendorHash
+        env:
+          HASH: ${{ needs.compute.outputs.hash }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HAS_DEPLOY_KEY: ${{ secrets.VENDOR_HASH_DEPLOY_KEY != '' }}
+        run: |
+          if ! [[ $HASH =~ ^sha256-[A-Za-z0-9+/]{43}=$ ]]; then
+            echo "::error::not an SRI sha256 hash: $HASH"
+            exit 1
+          fi
+          sed -i -E "s|^([[:space:]]*vendorHash = \")[^\"]*(\";)\$|\1${HASH}\2|" nix/package.nix
+          if git diff --quiet; then
+            echo "vendorHash is already $HASH"
+            exit 0
+          fi
+
+          # Renovate may have rebased the branch since this run started: the
+          # run for the new head computes its own hash.
+          remote=$(git ls-remote origin "refs/heads/${HEAD_REF}" | cut -f1)
+          if [ "$remote" != "$HEAD_SHA" ]; then
+            echo "::notice::${HEAD_REF} moved to ${remote}, leaving it to the newer run"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -am "Update vendorHash for the new Go modules"
+          # Never a force push: if the branch moves right now this fails and the
+          # run for the new head takes over.
+          git push origin "HEAD:refs/heads/${HEAD_REF}"
+
+          if [ "$HAS_DEPLOY_KEY" != "true" ]; then
+            echo "::notice::Pushed with GITHUB_TOKEN (no VENDOR_HASH_DEPLOY_KEY secret): approve the workflow runs on the pull request to start the checks"
+          fi
