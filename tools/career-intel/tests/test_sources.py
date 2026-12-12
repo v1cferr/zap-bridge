@@ -236,6 +236,16 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class SkillKeyVectors(unittest.TestCase):
+    def test_skill_key_matches_the_vectors_shared_with_the_context_repository(self) -> None:
+        # The same file is docs/skill-key-vectors.json in v1cferr/context, where the notes'
+        # validator runs it. Two copies of one function drift unless one table fails both.
+        vectors = json.loads(fixture("skill-key-vectors.json"))
+        self.assertGreater(len(vectors), 20)
+        for raw, expected in vectors:
+            self.assertEqual(skill_key(raw), expected, raw)
+
+
 class JsonLdPageKey(unittest.TestCase):
     """Review finding 6: postings selected by a query parameter are different postings."""
 
