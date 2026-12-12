@@ -1,0 +1,133 @@
+"""schema.org JobPosting JSON-LD embedded in a careers page: https://schema.org/JobPosting"""
+
+from __future__ import annotations
+
+import json
+from html.parser import HTMLParser
+from typing import Any
+
+from ..model import (
+    Posting,
+    iso_datetime,
+    norm_currency,
+    norm_employment_type,
+    norm_period,
+    norm_work_mode,
+    number,
+)  # fmt: skip
+from ..textutil import html_to_text, sha256
+
+
+class _LdScripts(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.blocks: list[str] = []
+        self._buf: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag == "script" and (dict(attrs).get("type") or "").lower() == "application/ld+json":
+            self._buf = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script" and self._buf is not None:
+            self.blocks.append("".join(self._buf))
+            self._buf = None
+
+    def handle_data(self, data: str) -> None:
+        if self._buf is not None:
+            self._buf.append(data)
+
+
+def _walk(node: Any):  # noqa: ANN202
+    if isinstance(node, list):
+        for item in node:
+            yield from _walk(item)
+    elif isinstance(node, dict):
+        types = node.get("@type")
+        if "JobPosting" in (types if isinstance(types, list) else [types]):
+            yield node
+        else:
+            yield from _walk(node.get("@graph"))
+
+
+def _first(value: Any) -> Any:
+    return value[0] if isinstance(value, list) and value else value
+
+
+def _text(value: Any) -> str | None:
+    value = _first(value)
+    if isinstance(value, dict):
+        value = value.get("name") or value.get("value")
+    return str(value).strip() or None if isinstance(value, str | int | float) else None
+
+
+def _location(node: dict) -> str | None:
+    places = node.get("jobLocation")
+    names = []
+    for place in places if isinstance(places, list) else [places]:
+        address = place.get("address") if isinstance(place, dict) else None
+        if isinstance(address, str):
+            names.append(address.strip())
+        elif isinstance(address, dict):
+            bits = [
+                _text(address.get(k))
+                for k in ("addressLocality", "addressRegion", "addressCountry")
+            ]
+            names.append(", ".join(b for b in bits if b))
+    return "; ".join(dict.fromkeys(n for n in names if n)) or None
+
+
+def _posting(node: dict, page_url: str) -> Posting | None:
+    title = _text(node.get("title"))
+    description = html_to_text(str(node.get("description") or ""))
+    if not title or not description:
+        return None
+    org = node.get("hiringOrganization")
+    posting = Posting(
+        source="jsonld",
+        # Identifiers are only unique inside one site, so the page address is the key.
+        external_id="url-" + sha256(page_url.split("#")[0].split("?")[0])[:16],
+        company=_text(org) if isinstance(org, dict | str) else None,
+        url=page_url,
+        title=title,
+        description_text=description,
+        location=_location(node),
+        work_mode=norm_work_mode(_first(node.get("jobLocationType"))),
+        employment_type=norm_employment_type(_first(node.get("employmentType"))),
+        published_at=iso_datetime(_first(node.get("datePosted"))),
+        provenance="jsonld",
+        raw=node,
+    )
+    salary = _first(node.get("baseSalary"))
+    if isinstance(salary, dict):
+        value = salary.get("value")
+        currency = norm_currency(salary.get("currency"))
+        if isinstance(value, dict):
+            low = number(value.get("minValue")) or number(value.get("value"))
+            high = number(value.get("maxValue")) or number(value.get("value"))
+            period = norm_period(value.get("unitText"))
+        else:
+            low = high = number(value)
+            period = None
+        if currency and (low or high):
+            posting.salary_min, posting.salary_max = low, high
+            posting.salary_currency, posting.salary_period = currency, period
+    return posting
+
+
+def parse_page(page_url: str, html: str) -> list[Posting]:
+    """Every JobPosting on the page, in document order. Malformed blocks are skipped."""
+    scanner = _LdScripts()
+    scanner.feed(html or "")
+    scanner.close()
+    out: list[Posting] = []
+    for block in scanner.blocks:
+        try:
+            data = json.loads(block, strict=False)
+        except ValueError:
+            continue
+        for node in _walk(data):
+            posting = _posting(node, page_url)
+            if posting:
+                out.append(posting)
+    return out
