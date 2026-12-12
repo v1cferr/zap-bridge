@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 
 from . import __version__, policy
 from .config import Config
@@ -44,9 +44,9 @@ def urllib_transport(url: str, headers: dict[str, str], timeout: float) -> tuple
         body = exc.read(MAX_BODY + 1) if exc.fp else b""
         status, hdrs = exc.code, exc.headers
     except (urllib.error.URLError, OSError, ValueError) as exc:
-        raise UpstreamError(f"request to {urlsplit(url).hostname} failed: {exc}") from exc
+        raise UpstreamError("network_error", detail={"error": str(exc)[:300]}) from exc
     if len(body) > MAX_BODY:
-        raise UpstreamError("response larger than the 32 MiB limit", "body_too_large")
+        raise UpstreamError("body_too_large")
     return status, {k.lower(): v for k, v in hdrs.items()}, body
 
 
@@ -133,21 +133,24 @@ class Fetcher:
             if status in (301, 302, 303, 307, 308):
                 location = resp_headers.get("location")
                 if not location:
-                    raise UpstreamError(f"redirect without Location from {host}")
-                target = urljoin(current, location)
+                    raise UpstreamError("malformed_response", http_status=status)
                 try:
+                    target = urljoin(current, location)
                     policy.check_url(target, self.config.careers_hosts)
-                except PolicyError as exc:
-                    self._refuse(exc, target)
+                except (PolicyError, ValueError) as exc:
+                    # The Location header is written by the remote side: it is reported
+                    # only as detail, never in the message.
+                    refusal = exc if isinstance(exc, PolicyError) else PolicyError("bad_url")
+                    self._refuse(refusal, location[:500])
                     raise PolicyError(
-                        f"redirect from {host} to {urlsplit(target).hostname!r} refused: {exc}",
                         "redirect_refused",
+                        detail={"location": location[:500], "reason": refusal.code},
                     ) from exc
                 current = target
                 continue
             break
         else:
-            raise UpstreamError("too many redirects", "too_many_redirects")
+            raise UpstreamError("too_many_redirects")
 
         now = self.clock()
         if status == 304 and cached:
@@ -171,7 +174,10 @@ class Fetcher:
                     ),
                 )  # fmt: skip
             return FetchResult(url, current, status, body, False, now)
-        retry = resp_headers.get("retry-after")
-        hint = f" (Retry-After: {retry})" if retry else ""
+        # Retry-After is the remote side's text: only a plain number of seconds is kept.
+        retry = str(resp_headers.get("retry-after") or "").strip()
+        retry_after_s = (
+            int(retry) if retry.isascii() and retry.isdigit() and len(retry) < 7 else None
+        )
         code = "rate_limited" if status == 429 else "upstream_error"
-        raise UpstreamError(f"{host} answered HTTP {status}{hint}", code)
+        raise UpstreamError(code, http_status=status, retry_after_s=retry_after_s)

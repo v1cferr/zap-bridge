@@ -28,18 +28,11 @@ def _clean(value: Any) -> Any:
 def check_site(config: Config, site: str) -> str:
     site = site.lower().strip()
     if site not in JOBSPY_ALLOWED_SITES:
-        raise PolicyError(
-            f"JobSpy site {site!r} is refused: only {', '.join(JOBSPY_ALLOWED_SITES)} are "
-            "permitted, and LinkedIn never is.",
-            "jobspy_site_refused",
-        )
+        raise PolicyError("jobspy_site_refused", detail={"site": site})
     if not config.jobspy_enabled:
-        raise PolicyError(
-            "JobSpy is disabled. The owner enables it with [jobspy] enabled = true.",
-            "jobspy_disabled",
-        )
+        raise PolicyError("jobspy_disabled")
     if site not in config.jobspy_sites:
-        raise PolicyError(f"JobSpy site {site!r} is not enabled in the config", "jobspy_disabled")
+        raise PolicyError("jobspy_disabled")
     return site
 
 
@@ -49,10 +42,7 @@ def search(config: Config, site: str, query: str, location: str | None, results:
     try:
         jobspy = importlib.import_module("jobspy")
     except ImportError as exc:
-        raise UsageError(
-            "JobSpy is enabled but not installed: build the package with withJobSpy = true",
-            "jobspy_missing",
-        ) from exc
+        raise UsageError("jobspy_missing") from exc
     try:
         frame = jobspy.scrape_jobs(
             site_name=[site],
@@ -65,7 +55,7 @@ def search(config: Config, site: str, query: str, location: str | None, results:
             verbose=0,
         )
     except Exception as exc:  # noqa: BLE001 - third-party scraper: any failure is upstream
-        raise UpstreamError(f"JobSpy failed on {site}: {exc}", "jobspy_failed") from exc
+        raise UpstreamError("jobspy_failed", detail={"error": str(exc)[:500]}) from exc
 
     out: list[Posting] = []
     for row in frame.to_dict("records"):

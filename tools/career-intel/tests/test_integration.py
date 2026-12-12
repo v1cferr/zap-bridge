@@ -118,7 +118,8 @@ class LinkedIn(AppCase):
             "probe", "--company", "Cohere", "--title", "AI Engineer - Cybersecurity"
         )
         self.assertEqual(code, 0)
-        self.assertEqual(probe["boards"], [{"ats": "ashby", "org": "cohere",
+        self.assertEqual(probe["boards_found"], 1)
+        self.assertEqual(found["boards"], [{"ats": "ashby", "org": "cohere",
                                             "slug_basis": "exact", "postings": 3}])  # fmt: skip
         self.assertFalse(probe["needs_confirmation"], probe)
         top = found["candidates"][0]
@@ -149,7 +150,7 @@ class LinkedIn(AppCase):
             "probe", "--company", "Scale AI", "--title", "AI Engineer"
         )
         self.assertEqual(code, 0)
-        self.assertEqual(len(probe["boards"]), 2)
+        self.assertEqual(probe["boards_found"], 2)
         self.assertTrue(probe["needs_confirmation"])
         reasons = " ".join(probe["confirmation_reasons"])
         self.assertIn("more than one ATS board", reasons)
@@ -298,7 +299,7 @@ class UntrustedOutput(AppCase):
         code, trusted, untrusted = self.run_cli("show", "42")
         self.assertEqual((code, trusted, untrusted),
                          (4, {"ok": False, "error": {"code": "not_found",
-                                                     "message": "no job with id 42"}}, {}))  # fmt: skip
+                                                     "message": "No stored job has that id."}}, {}))  # fmt: skip
 
 
 class FakeFrame:

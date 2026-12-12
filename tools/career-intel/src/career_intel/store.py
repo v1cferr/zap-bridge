@@ -192,5 +192,5 @@ def linkedin_ref(value: str) -> str:
         return value
     parsed = urls.classify(value)
     if parsed.kind != "linkedin" or not parsed.job_id:
-        raise UsageError(f"no LinkedIn job id in {value!r}", "bad_linkedin_ref")
+        raise UsageError("bad_linkedin_ref", detail={"value": value[:200]})
     return parsed.job_id

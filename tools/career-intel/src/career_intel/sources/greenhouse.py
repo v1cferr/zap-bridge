@@ -58,9 +58,9 @@ def _load(body: str) -> dict:
     try:
         data = json.loads(body)
     except ValueError as exc:
-        raise UpstreamError(f"Greenhouse returned invalid JSON: {exc}") from exc
+        raise UpstreamError("malformed_response") from exc
     if not isinstance(data, dict):
-        raise UpstreamError("Greenhouse returned an unexpected shape")
+        raise UpstreamError("malformed_response")
     return data
 
 

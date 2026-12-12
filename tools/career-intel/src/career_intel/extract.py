@@ -140,13 +140,13 @@ def apply(conn: sqlite3.Connection, job_id: int, payload: Any, now: str) -> dict
     """
     job = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     if not job:
-        raise NotFoundError(f"no job with id {job_id}")
+        raise NotFoundError("not_found")
     if not isinstance(payload, dict):
-        raise UsageError("extraction must be a JSON object", "bad_extraction")
+        raise UsageError("bad_extraction")
     fields = payload.get("fields") or {}
     requirements = payload.get("requirements") or []
     if not isinstance(fields, dict) or not isinstance(requirements, list):
-        raise UsageError("'fields' must be an object and 'requirements' a list", "bad_extraction")
+        raise UsageError("bad_extraction")
 
     source = collapse(job["description_text"])
     from_source = {

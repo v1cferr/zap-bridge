@@ -66,9 +66,9 @@ def parse_board(org: str, body: str) -> list[Posting]:
     try:
         data = json.loads(body)
     except ValueError as exc:
-        raise UpstreamError(f"Ashby returned invalid JSON: {exc}") from exc
+        raise UpstreamError("malformed_response") from exc
     if not isinstance(data, dict):
-        raise UpstreamError("Ashby returned an unexpected shape")
+        raise UpstreamError("malformed_response")
     return [
         _posting(org, j)
         for j in data.get("jobs") or []
