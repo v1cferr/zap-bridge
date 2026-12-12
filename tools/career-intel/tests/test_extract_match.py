@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import shutil
 
@@ -390,18 +392,41 @@ class ProfileAndMatch(ExtractCase):
 
     def test_sync_follows_the_contract(self) -> None:
         result = self.sync()
-        self.assertEqual(result["synced"], 5)
-        self.assertEqual(result["drafts"], 1)
+        self.assertEqual(result["synced"], 7)
+        # kubernetes says draft; go has no status, which the contract reads as a draft.
+        self.assertEqual(result["drafts"], 2)
+        self.assertEqual(result["not_assessed"], 1)
         skipped = {s["note"]: s["reason"] for s in result["skipped"]}
-        self.assertEqual(set(skipped), {"broken-level.md", "duplicate-alias.md"})
-        self.assertIn("'guru'", skipped["broken-level.md"])
-        self.assertIn("already used by python.md", skipped["duplicate-alias.md"])
-        _, shown, _ = self.run_cli("profile")
+        self.assertEqual(skipped, {
+            "broken-level.md": "bad_level",
+            "duplicate-alias.md": "duplicate_alias",
+            "Wrong-Name.md": "file_name_mismatch",
+        })  # fmt: skip
+        _, shown, _ = self.run_cli("profile", "--owner-chat")
         self.assertEqual([s["skill"] for s in shown["skills"]],
-                         ["kubernetes", "llm-evaluation", "python", "rag", "rust"])  # fmt: skip
+                         ["go", "kubernetes", "llm-evaluation", "python", "rag", "rust",
+                          "terraform"])  # fmt: skip
+        by_skill = {s["skill"]: s for s in shown["skills"]}
+        self.assertEqual((by_skill["go"]["status"], by_skill["terraform"]["level"]),
+                         ("draft", "unknown"))  # fmt: skip
         # README.md is ignored and the archived note is not part of the profile.
         again = self.sync()
         self.assertEqual(again["profile_version"], result["profile_version"])
+
+    def test_a_group_gets_skill_names_and_nothing_a_private_note_says(self) -> None:
+        self.sync()
+        _, shown, _ = self.run_cli("profile")
+        self.assertEqual(shown["audience"], "group")
+        by_skill = {s["skill"]: s for s in shown["skills"]}
+        # Names and aliases are what the agent maps requirements with.
+        self.assertEqual(by_skill["llm-evaluation"], {"skill": "llm-evaluation",
+                                                      "aliases": ["evals", "llm evals"]})  # fmt: skip
+        self.assertEqual(by_skill["terraform"], {"skill": "terraform", "aliases": ["tf"]})
+        self.assertEqual(by_skill["python"]["level"], "strong")
+        self.assertNotIn("evidence", by_skill["python"])
+        _, owner, _ = self.run_cli("profile", "--owner-chat")
+        private = {s["skill"]: s for s in owner["skills"]}["llm-evaluation"]
+        self.assertEqual((private["level"], private["visibility"]), ("expert", "private"))
 
     def test_sync_is_a_full_replace(self) -> None:
         self.sync()
@@ -410,7 +435,20 @@ class ProfileAndMatch(ExtractCase):
         (copy / "knowledge/career/rust.md").unlink()
         self.config.context_path = copy
         result = self.sync()
-        self.assertEqual(result["synced"], 4)
+        self.assertEqual(result["synced"], 6)
+
+    def test_a_database_from_before_the_unknown_level_is_upgraded(self) -> None:
+        from career_intel import db
+
+        self.sync()
+        conn = self.app.conn
+        conn.execute("DROP TABLE profile_skills")
+        conn.execute("CREATE TABLE profile_skills (skill TEXT PRIMARY KEY, level TEXT NOT NULL "
+                     "CHECK (level IN ('none')))")  # fmt: skip
+        conn.execute("PRAGMA user_version = 1")
+        db.connect(self.config.db_path).close()
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], db.SCHEMA_VERSION)
+        self.assertEqual(self.sync()["synced"], 7)
 
     def test_missing_checkout_is_an_explicit_error(self) -> None:
         self.config.context_path = self.tmp / "nowhere"
@@ -438,13 +476,15 @@ class ProfileAndMatch(ExtractCase):
         return trusted, untrusted
 
     def test_score_is_deterministic_and_explained(self) -> None:
-        trusted, untrusted = self.scored()
+        trusted, untrusted = self.scored("owner")
         # required=3, nice_to_have=1; python strong .9, rag working .7, evals expert 1.0,
-        # kubernetes learning .35, rust none 0; terraform is unknown and left out.
+        # kubernetes learning .35, rust none 0. terraform has a note with level `unknown`:
+        # not assessed, so it is left out of the score and lowers the coverage.
         earned = 3 * 0.9 + 3 * 0.7 + 3 * 1.0 + 3 * 0.35 + 1 * 0.0
         self.assertEqual(trusted["score"], round(100 * earned / 13, 1))
         self.assertEqual(trusted["coverage"], round(13 / 14, 3))
         self.assertEqual(trusted["counts"], {"gap": 1, "unknown": 1, "partial": 1, "have": 3})
+        self.assertEqual((trusted["profile_skills"], trusted["profile_skills_assessed"]), (7, 6))
         by_skill = {e["skill"]: e for e in untrusted["evidence"]}
         self.assertEqual(set(by_skill),
                          {"python", "rag", "llm-evaluation", "kubernetes", "rust", "terraform"})  # fmt: skip
@@ -460,26 +500,60 @@ class ProfileAndMatch(ExtractCase):
         self.assertEqual((by_skill["rag"]["weight"], by_skill["rag"]["kind"]), (3.0, "required"))
         self.assertEqual(by_skill["rust"]["status"], "gap")
         self.assertEqual(by_skill["terraform"]["status"], "unknown")
-        self.assertIsNone(by_skill["terraform"]["profile_level"])
+        self.assertEqual(by_skill["terraform"]["profile_level"], "unknown")
         self.assertEqual(len(untrusted["unmapped_requirements"]), 2)
         # Gaps and unknowns come first: they are what the reader acts on.
         self.assertEqual([e["status"] for e in untrusted["evidence"]][:2], ["gap", "unknown"])
-        again, _ = self.scored()
+        again, _ = self.scored("owner")
         self.assertEqual(again["score"], trusted["score"])
         self.assertEqual(self.app.conn.execute("SELECT count(*) FROM matches").fetchone()[0], 1)
 
-    def test_drafts_are_flagged_and_private_evidence_is_withheld_from_groups(self) -> None:
+    def test_a_skill_absent_from_the_profile_is_unknown_too(self) -> None:
+        self.sync()
+        self.extract({"requirements": [
+            {"kind": "required", "skill": "python", "quote": "experience with Python"},
+            {"kind": "required", "skill": "llm", "quote": "Experience designing LLM evals"},
+        ]})  # fmt: skip
+        _, trusted, untrusted = self.run_cli("match", self.job)
+        self.assertEqual(trusted["counts"], {"gap": 0, "unknown": 1, "partial": 0, "have": 1})
+        self.assertEqual((trusted["score"], trusted["coverage"]), (90.0, 0.5))
+
+    def test_the_group_view_is_the_default_and_hides_what_private_notes_say(self) -> None:
+        # Review finding 7: level and status of private notes were printed for groups.
         trusted, untrusted = self.scored()
+        self.assertEqual(trusted["audience"], "group")
         by_skill = {e["skill"]: e for e in untrusted["evidence"]}
+        for skill, status in (("llm-evaluation", "have"), ("terraform", "unknown")):
+            self.assertEqual(
+                by_skill[skill],
+                {"skill": skill, "status": status, "kind": by_skill[skill]["kind"],
+                 "weight": by_skill[skill]["weight"], "job_quotes": by_skill[skill]["job_quotes"]},
+            )  # fmt: skip
+        self.assertNotIn("private evidence", json.dumps([trusted, untrusted]))
+        # Notes the owner marked shareable keep their level, draft flag and evidence.
         self.assertIs(by_skill["kubernetes"]["profile_confirmed"], False)
         self.assertIs(by_skill["python"]["profile_confirmed"], True)
+        self.assertEqual(by_skill["python"]["profile_level"], "strong")
+        self.assertNotIn("source_note_id", by_skill["python"])
         self.assertTrue(any("drafts" in n for n in trusted["notes"]))
-        self.assertIsNone(by_skill["llm-evaluation"]["profile_evidence"])
-        self.assertTrue(by_skill["llm-evaluation"]["profile_evidence_withheld"])
-        self.assertEqual(by_skill["llm-evaluation"]["profile_level"], "expert")
-        _, owner = self.scored("owner")
+        # The score is the same number for both audiences.
+        owner_trusted, owner = self.scored("owner")
+        self.assertEqual(owner_trusted["audience"], "owner")
+        self.assertEqual(owner_trusted["score"], trusted["score"])
         private = {e["skill"]: e for e in owner["evidence"]}["llm-evaluation"]
         self.assertIn("private evidence", private["profile_evidence"])
+        self.assertEqual(private["profile_level"], "expert")
+
+    def test_the_owner_view_needs_the_explicit_flag(self) -> None:
+        self.sync()
+        for command in (["match", self.job], ["profile"], ["trends"]):
+            _, trusted, _ = self.raw_cli(*command)
+            self.assertEqual(trusted["audience"], "group", command)
+            _, trusted, _ = self.raw_cli(*command, "--owner-chat")
+            self.assertEqual(trusted["audience"], "owner", command)
+        # The audience is not a value the caller passes.
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.raw_cli("match", self.job, "--audience", "owner")
 
     def test_score_is_null_not_zero_when_nothing_is_known(self) -> None:
         self.sync()

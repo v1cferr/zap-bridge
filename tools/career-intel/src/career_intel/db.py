@@ -8,7 +8,7 @@ import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 WORK_MODES = ("remote", "hybrid", "onsite")
 EMPLOYMENT_TYPES = ("full_time", "part_time", "contract", "internship", "temporary")
@@ -18,7 +18,8 @@ SENIORITIES = (
 SALARY_PERIODS = ("hour", "day", "week", "month", "year")
 REQUIREMENT_KINDS = ("required", "nice_to_have", "technology")
 PROVENANCES = ("ats_api", "jsonld", "sender_paste", "screenshot", "jobspy")
-LEVELS = ("none", "learning", "working", "strong", "expert")
+# `unknown` is a note the owner has not assessed yet: it says nothing about the skill.
+LEVELS = ("unknown", "none", "learning", "working", "strong", "expert")
 
 
 def _in(values: tuple[str, ...]) -> str:
@@ -224,10 +225,23 @@ def connect(path: Path) -> sqlite3.Connection:
                     if statement.strip():
                         conn.execute(statement)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    if conn.execute("PRAGMA user_version").fetchone()[0] == 1:
+        _migrate_1_to_2(conn)
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version != SCHEMA_VERSION:
         raise RuntimeError(f"career.db has schema {version}, this build expects {SCHEMA_VERSION}")
     return conn
+
+
+def _migrate_1_to_2(conn: sqlite3.Connection) -> None:
+    """Version 2 adds the profile level `unknown`. The table is a copy of the notes, so it
+    is rebuilt empty and the next `sync-profile` fills it."""
+    create = next(s for s in SCHEMA.split(";\n") if "CREATE TABLE profile_skills" in s)
+    with tx(conn):
+        if conn.execute("PRAGMA user_version").fetchone()[0] == 1:
+            conn.execute("DROP TABLE profile_skills")
+            conn.execute(create)
+            conn.execute("PRAGMA user_version = 2")
 
 
 @contextlib.contextmanager

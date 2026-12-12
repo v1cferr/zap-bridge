@@ -22,16 +22,39 @@ from .textutil import sha256, skill_key
 _SKILL_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
 
+# Why a note was left out of the profile. Fixed vocabulary: a note's own text never reaches
+# the trusted output.
+SKIP_REASONS = {
+    "unreadable": "The note could not be read.",
+    "bad_frontmatter": "The note has no valid YAML frontmatter.",
+    "wrong_scope": "The note's scope is not career.",
+    "bad_skill_key": "The skill is not a lowercase kebab key.",
+    "file_name_mismatch": "The file is not named after its skill.",
+    "bad_level": "The level is not one of the allowed values.",
+    "bad_aliases": "The aliases are not a list of strings.",
+    "duplicate_key": "Another note already uses this skill key.",
+    "duplicate_alias": "An alias is already used by another note.",
+}
+
+
+class Skip(Exception):
+    """A note that is left out of the profile, with a reason code."""
+
+
 def read_frontmatter(path: Path) -> dict:
-    text = path.read_text(encoding="utf-8")
-    if not text.startswith("---"):
-        raise ValueError("no YAML frontmatter")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise Skip("unreadable") from exc
     parts = text.split("\n---", 1)
-    if len(parts) != 2:
-        raise ValueError("unterminated frontmatter")
-    data = yaml.safe_load(parts[0][3:])
+    if not text.startswith("---") or len(parts) != 2:
+        raise Skip("bad_frontmatter")
+    try:
+        data = yaml.safe_load(parts[0][3:])
+    except yaml.YAMLError as exc:
+        raise Skip("bad_frontmatter") from exc
     if not isinstance(data, dict):
-        raise ValueError("frontmatter is not a mapping")
+        raise Skip("bad_frontmatter")
     return data
 
 
@@ -39,20 +62,23 @@ def _parse(path: Path) -> dict | None:
     """One profile row, None for a note that is deliberately not part of the profile."""
     meta = read_frontmatter(path)
     if meta.get("scope") != "career":
-        raise ValueError(f"scope is {meta.get('scope')!r}, expected 'career'")
+        raise Skip("wrong_scope")
     if "skill" not in meta:
         return None  # a career note that is not a skill (an index, a plan)
     if meta.get("status") == "archived":
         return None
     skill, level = meta.get("skill"), meta.get("level")
-    if not isinstance(skill, str) or not _SKILL_RE.fullmatch(skill):
-        raise ValueError(f"skill {skill!r} is not a lowercase kebab key")
+    if not isinstance(skill, str) or not _SKILL_RE.fullmatch(skill) or skill_key(skill) != skill:
+        raise Skip("bad_skill_key")
+    if path.stem != skill:
+        raise Skip("file_name_mismatch")
     if level not in LEVELS:
-        raise ValueError(f"level {level!r} is not one of {', '.join(LEVELS)}")
+        raise Skip("bad_level")
     aliases = meta.get("aliases") or []
     if not isinstance(aliases, list) or not all(isinstance(a, str | int | float) for a in aliases):
-        raise ValueError("aliases must be a list of strings")
+        raise Skip("bad_aliases")
     evidence = meta.get("evidence")
+    status = meta.get("status")
     return {
         "skill": skill,
         "level": level,
@@ -61,7 +87,8 @@ def _parse(path: Path) -> dict | None:
         "title": str(meta.get("title") or skill),
         "source_note_id": str(meta["id"]) if meta.get("id") else None,
         "visibility": str(meta.get("visibility") or "private"),
-        "status": str(meta.get("status") or "active"),
+        # The contract requires a status. A note without one is not confirmed: a draft.
+        "status": status if status in ("draft", "active") else "draft",
         "note_path": path.name,
     }
 
@@ -73,13 +100,17 @@ def sync(conn: sqlite3.Connection, config: Config, now: str) -> dict:
         raise NotFoundError("profile_missing", detail={"folder": str(folder)})
     parsed: list[tuple[Path, dict]] = []
     skipped: list[dict] = []
+
+    def skip(path: Path, reason: str) -> None:
+        skipped.append({"note": path.name, "reason": reason, "message": SKIP_REASONS[reason]})
+
     for path in sorted(folder.glob("*.md")):
         if path.name.lower() == "readme.md":
             continue
         try:
             row = _parse(path)
-        except (ValueError, OSError, yaml.YAMLError) as exc:
-            skipped.append({"note": path.name, "reason": str(exc).splitlines()[0][:200]})
+        except Skip as exc:
+            skip(path, str(exc))
             continue
         if row is not None:
             parsed.append((path, row))
@@ -90,12 +121,7 @@ def sync(conn: sqlite3.Connection, config: Config, now: str) -> dict:
     rows: list[dict] = []
     for path, row in parsed:
         if row["skill"] in taken:
-            skipped.append(
-                {
-                    "note": path.name,
-                    "reason": f"key {row['skill']!r} already used by {taken[row['skill']]}",
-                }
-            )
+            skip(path, "duplicate_key")
             row["skill"] = None
         else:
             taken[row["skill"]] = path.name
@@ -103,15 +129,9 @@ def sync(conn: sqlite3.Connection, config: Config, now: str) -> dict:
         if row["skill"] is None:
             continue
         aliases = {skill_key(a) for a in row["aliases"]} - {"", row["skill"]}
-        clash = sorted(k for k in aliases if k in taken)
-        if clash:
+        if any(k in taken for k in aliases):
             del taken[row["skill"]]
-            skipped.append(
-                {
-                    "note": path.name,
-                    "reason": f"alias {clash[0]!r} already used by {taken[clash[0]]}",
-                }
-            )
+            skip(path, "duplicate_alias")
             continue
         taken.update(dict.fromkeys(aliases, path.name))
         rows.append(row)
@@ -128,6 +148,7 @@ def sync(conn: sqlite3.Connection, config: Config, now: str) -> dict:
     return {
         "synced": len(rows),
         "drafts": sum(1 for r in rows if r["status"] == "draft"),
+        "not_assessed": sum(1 for r in rows if r["level"] == "unknown"),
         "skipped": skipped,
         "profile_version": version(conn),
         "source": str(folder),
