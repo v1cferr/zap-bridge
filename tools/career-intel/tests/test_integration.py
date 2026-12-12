@@ -376,7 +376,7 @@ class BoardsAndTrends(AppCase):
         ])  # fmt: skip
         self.assertEqual(trends["demanded_skills_weak_in_profile"], [
             {"skill": "kubernetes", "postings": 1, "status": "partial",
-             "profile_level": "learning"},
+             "profile_confirmed": False, "profile_level": "learning"},
         ])  # fmt: skip
 
     def test_every_trends_view_honors_the_window(self) -> None:

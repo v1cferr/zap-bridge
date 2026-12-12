@@ -460,9 +460,11 @@ class App:
         """The skill keys, for mapping requirements. What a note says only where it may go."""
         skills = []
         for row in self.conn.execute("SELECT * FROM profile_skills ORDER BY skill"):
-            entry = {"skill": row["skill"], "aliases": json.loads(row["aliases"])}
+            # The draft status is shown to every audience: a draft is never passed as confirmed.
+            entry = {"skill": row["skill"], "aliases": json.loads(row["aliases"]),
+                     "status": row["status"]}  # fmt: skip
             if match.shareable(row, self.config, audience):
-                entry.update(level=row["level"], status=row["status"])
+                entry["level"] = row["level"]
                 if audience == "owner":
                     entry.update(visibility=row["visibility"], evidence=row["evidence"])
             skills.append(entry)
@@ -553,7 +555,8 @@ class App:
             skills.append(line)
             if row["level"] in ("unknown", "none", "learning"):
                 gap = {"skill": key, "postings": len(entry["jobs"]),
-                       "status": match.status_for(row["level"])}  # fmt: skip
+                       "status": match.status_for(row["level"]),
+                       "profile_confirmed": row["status"] != "draft"}  # fmt: skip
                 # The level itself only where the note may be shown to this audience.
                 if match.shareable(row, self.config, audience):
                     gap["profile_level"] = row["level"]
