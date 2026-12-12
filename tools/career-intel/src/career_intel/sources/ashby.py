@@ -8,12 +8,14 @@ from urllib.parse import quote
 from ..errors import UpstreamError
 from ..model import (
     Posting,
+    guarded,
     iso_datetime,
     norm_currency,
     norm_employment_type,
     norm_period,
     norm_work_mode,
     number,
+    objects,
 )  # fmt: skip
 from ..textutil import clean_text, html_to_text
 
@@ -30,7 +32,7 @@ def job_url(org: str, job_id: str, region: str | None = None) -> str | None:
 
 
 def _posting(org: str, job: dict) -> Posting:
-    comp = job.get("compensation") or {}
+    comp = job.get("compensation") if isinstance(job.get("compensation"), dict) else {}
     text = job.get("descriptionPlain") or html_to_text(job.get("descriptionHtml") or "")
     summary = comp.get("compensationTierSummary")
     if summary and summary not in text:
@@ -40,7 +42,7 @@ def _posting(org: str, job: dict) -> Posting:
         external_id=str(job["id"]),
         org=org,
         url=job.get("jobUrl"),
-        title=str(job.get("title") or "").strip(),
+        title=job.get("title"),
         description_text=clean_text(text),
         department=job.get("department") or job.get("team") or None,
         location=job.get("location") or None,
@@ -50,7 +52,7 @@ def _posting(org: str, job: dict) -> Posting:
         raw=job,
     )
     salaries = [
-        c for c in comp.get("summaryComponents") or [] if c.get("compensationType") == "Salary"
+        c for c in objects(comp.get("summaryComponents")) if c.get("compensationType") == "Salary"
     ]
     if len(salaries) == 1:
         low, high = number(salaries[0].get("minValue")), number(salaries[0].get("maxValue"))
@@ -69,10 +71,12 @@ def parse_board(org: str, body: str) -> list[Posting]:
         raise UpstreamError("malformed_response") from exc
     if not isinstance(data, dict):
         raise UpstreamError("malformed_response")
+    if not isinstance(data.get("jobs"), list):
+        raise UpstreamError("malformed_response")
     return [
-        _posting(org, j)
-        for j in data.get("jobs") or []
-        if isinstance(j, dict) and j.get("id") and j.get("isListed", True)
+        p
+        for j in objects(data["jobs"])
+        if j.get("id") and j.get("isListed", True) and (p := guarded(_posting, org, j))
     ]
 
 

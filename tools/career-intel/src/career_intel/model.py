@@ -6,7 +6,9 @@ is stored as NULL and rendered as "not published".
 
 from __future__ import annotations
 
+import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -32,6 +34,22 @@ class Posting:
     published_at: str | None = None
     provenance: str = "ats_api"
     raw: Any = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        """Enforce the shape whatever the source sent. Raises ValueError for an unusable one.
+
+        A field of the wrong type becomes None (not published) rather than a stringified
+        guess; a posting without an id, a title or a description is not a posting.
+        """
+        for name in ("external_id", "title", "description_text"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"posting has no usable {name}")
+            setattr(self, name, value.strip())
+        for name in ("org", "company", "url", "department", "location", "published_at"):
+            value = getattr(self, name)
+            setattr(self, name, value.strip() or None if isinstance(value, str) else None)
+        self.salary_min, self.salary_max = number(self.salary_min), number(self.salary_max)
 
     def structured_fields(self) -> list[str]:
         """Fields the source itself stated, for the provenance table."""
@@ -80,7 +98,33 @@ def number(value: Any) -> float | None:
         out = float(value)
     except (TypeError, ValueError):
         return None
-    return out if out == out and out > 0 else None  # NaN and non-positive are "absent"
+    # NaN, infinity (a JSON 1e999) and non-positive values are "absent", never stored.
+    return out if math.isfinite(out) and out > 0 else None
+
+
+def dig(node: Any, *keys: str) -> Any:
+    """Follow keys through nested objects; None as soon as the shape is not an object."""
+    for key in keys:
+        if not isinstance(node, dict):
+            return None
+        node = node.get(key)
+    return node
+
+
+def objects(node: Any) -> list[dict]:
+    """The objects of a JSON array; anything else in it, or a non-array, is dropped."""
+    return [item for item in node if isinstance(item, dict)] if isinstance(node, list) else []
+
+
+def guarded(build: Callable[..., Posting | None], *args: Any) -> Posting | None:
+    """Build one posting from untrusted JSON; None when its shape is not what was documented.
+
+    Remote data can be anything. A malformed entry must cost that entry, not the command.
+    """
+    try:
+        return build(*args)
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError, RecursionError):
+        return None
 
 
 def iso_datetime(value: Any) -> str | None:

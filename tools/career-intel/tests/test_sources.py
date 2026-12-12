@@ -234,3 +234,95 @@ class Text(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MalformedUpstream(unittest.TestCase):
+    """Review finding 10: remote data of the wrong shape must cost one entry, not a traceback."""
+
+    def gh_job(self, **changes: object) -> dict:
+        job = json.loads(fixture("greenhouse_board_scaleai.json"))["jobs"][0]
+        job.update(changes)
+        return job
+
+    def test_greenhouse_entries_of_the_wrong_shape_are_skipped(self) -> None:
+        good = self.gh_job()
+        board = {"jobs": [
+            "not an object", 7, None, ["x"],
+            self.gh_job(id=1, location="Remote, as a string"),
+            self.gh_job(id=2, location={"name": ["a", "list"]}),
+            self.gh_job(id=3, title={"not": "a string"}),
+            self.gh_job(id=4, content=None),
+            self.gh_job(id=5, departments="Engineering", pay_input_ranges={"min_cents": 1}),
+            self.gh_job(id=6, departments=[None, "x", {"name": 5}]),
+            good,
+        ]}  # fmt: skip
+        found = greenhouse.parse_board("scaleai", json.dumps(board))
+        self.assertEqual([p.external_id for p in found], ["1", "2", "5", "6", str(good["id"])])
+        # A field of the wrong type is "not published", never a stringified guess.
+        self.assertIsNone(found[0].location)
+        self.assertIsNone(found[1].location)
+        self.assertIsNone(found[2].department)
+        self.assertIsNone(found[2].salary_min)
+
+    def test_wrong_top_level_shapes_are_upstream_errors(self) -> None:
+        for body in ('{"jobs": "x"}', '{"jobs": {"a": 1}}', "[]", '"x"', "null", "{}"):
+            with self.assertRaises(UpstreamError, msg=body) as ctx:
+                greenhouse.parse_board("x", body)
+            self.assertEqual(ctx.exception.code, "malformed_response")
+        for body in ("{}", '"x"', "null", '{"jobs": 3}'):
+            with self.assertRaises(UpstreamError, msg=body):
+                ashby.parse_board("x", body)
+            with self.assertRaises(UpstreamError, msg=body):
+                lever.parse_board("x", body)
+        with self.assertRaises(UpstreamError):
+            greenhouse.parse_job("x", "1", json.dumps(self.gh_job(title=None)))
+        with self.assertRaises(UpstreamError):
+            lever.parse_job("x", "1", '{"id": "1", "text": 5}')
+
+    def test_lever_and_ashby_tolerate_odd_fields(self) -> None:
+        job = json.loads(fixture("lever_job_palantir_ca222ecd.json"))
+        job.update(categories="x", lists=["a", {"text": 1, "content": None}], salaryRange=[1])
+        parsed = lever.parse_board("palantir", json.dumps([job, 5, "x", {"id": "z"}]))
+        self.assertEqual(len(parsed), 1)
+        self.assertIsNone(parsed[0].location)
+        board = json.loads(fixture("ashby_board_cohere.json"))
+        board["jobs"][0].update(compensation="lots", location=["x"], workplaceType={"a": 1})
+        board["jobs"].insert(0, "junk")
+        parsed = ashby.parse_board("cohere", json.dumps(board))
+        self.assertEqual(len(parsed), 3)
+        self.assertIsNone(parsed[0].location)
+        self.assertIsNone(parsed[0].work_mode)
+
+    def test_deeply_nested_json_ld_is_skipped(self) -> None:
+        deep = "[" * 100_000 + "]" * 100_000
+        nested = '{"@graph": [' * 5000 + '{"@type": "Thing"}' + "]}" * 5000
+        page = (
+            f'<script type="application/ld+json">{deep}</script>'
+            f'<script type="application/ld+json">{nested}</script>'
+            '<script type="application/ld+json">{"@type": "JobPosting", "title": ["x"],'
+            ' "description": {"a": 1}}</script>'
+            '<script type="application/ld+json">{"@type": "JobPosting", "title": "LLM Engineer",'
+            ' "description": "Build RAG systems with Python.", "jobLocation": "x",'
+            ' "hiringOrganization": 5, "baseSalary": "a lot"}</script>'
+        )
+        found = jsonld.parse_page("https://careers.example.com/a", page)
+        self.assertEqual([p.title for p in found], ["LLM Engineer"])
+        self.assertIsNone(found[0].company)
+
+    def test_non_finite_numbers_are_not_published(self) -> None:
+        from career_intel.model import number
+
+        for value in (float("inf"), float("-inf"), float("nan"), 1e999, "1e999", "inf", -5, 0,
+                      True, None, "x", [1]):  # fmt: skip
+            self.assertIsNone(number(value), repr(value))
+        self.assertEqual(number("150000"), 150000.0)
+        node = {
+            "@type": "JobPosting",
+            "title": "LLM Engineer",
+            "description": "Build RAG systems with Python.",
+            "baseSalary": {"currency": "USD", "value": {"minValue": 1e999, "maxValue": 1e999}},
+        }
+        page = f'<script type="application/ld+json">{json.dumps(node)}</script>'
+        self.assertIn("Infinity", page)
+        job = jsonld.parse_page("https://careers.example.com/a", page)[0]
+        self.assertEqual((job.salary_min, job.salary_max, job.salary_currency), (None, None, None))

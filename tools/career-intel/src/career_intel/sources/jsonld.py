@@ -8,6 +8,7 @@ from typing import Any
 
 from ..model import (
     Posting,
+    guarded,
     iso_datetime,
     norm_currency,
     norm_employment_type,
@@ -79,7 +80,8 @@ def _location(node: dict) -> str | None:
 
 def _posting(node: dict, page_url: str) -> Posting | None:
     title = _text(node.get("title"))
-    description = html_to_text(str(node.get("description") or ""))
+    raw = node.get("description")
+    description = html_to_text(raw) if isinstance(raw, str) else ""
     if not title or not description:
         return None
     org = node.get("hiringOrganization")
@@ -124,10 +126,14 @@ def parse_page(page_url: str, html: str) -> list[Posting]:
     for block in scanner.blocks:
         try:
             data = json.loads(block, strict=False)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
-        for node in _walk(data):
-            posting = _posting(node, page_url)
+        try:
+            nodes = list(_walk(data))
+        except RecursionError:
+            continue
+        for node in nodes:
+            posting = guarded(_posting, node, page_url)
             if posting:
                 out.append(posting)
     return out
