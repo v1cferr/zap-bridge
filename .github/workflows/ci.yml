@@ -67,5 +67,8 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - name: nix build
         run: nix build
+      # Builds the Career Intelligence CLI and runs its ruff lint and unit tests.
+      - name: nix build career-intel
+        run: nix build .#career-intel
       - name: nix flake check
         run: nix flake check
