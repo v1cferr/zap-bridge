@@ -3,6 +3,7 @@
   "extends": ["config:recommended"],
   "schedule": ["before 8am on monday"],
   "timezone": "America/Sao_Paulo",
+  "gitIgnoredAuthors": ["41898282+github-actions[bot]@users.noreply.github.com"],
   "nix": {
     "enabled": true
   },
@@ -17,7 +18,12 @@
     },
     {
       "groupName": "GitHub Actions",
+      "matchManagers": ["github-actions"]
+    },
+    {
+      "description": "Pin actions and reusable workflows to commit SHAs, but not tool versions passed as inputs (golangci-lint's `version:`), which have no digest to pin",
       "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action", "workflow"],
       "pinDigests": true
     },
     {
@@ -26,7 +32,13 @@
     },
     {
       "description": "Automerge patch and digest updates once the required checks pass",
-      "matchUpdateTypes": ["patch", "digest", "pinDigest", "lockFileUpdate"],
+      "matchUpdateTypes": [
+        "patch",
+        "digest",
+        "pinDigest",
+        "lockFileUpdate",
+        "lockFileMaintenance"
+      ],
       "automerge": true
     }
   ]

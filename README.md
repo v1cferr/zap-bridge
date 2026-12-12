@@ -731,6 +731,55 @@ go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 nix build && nix flake check
 ```
 
-Dependency updates come from Renovate (`renovate.json`): Go modules, GitHub Actions
-(kept pinned to commit SHAs) and the Nix flake inputs, weekly, with patch and digest
-updates merged automatically once the checks pass.
+### Dependency updates
+
+Dependency updates come from Renovate (`renovate.json`), weekly: Go modules, GitHub Actions
+(kept pinned to commit SHAs) and the Nix flake inputs. Patch, digest and lock file
+maintenance updates merge on their own once the four checks pass; minor and major updates
+wait for a review.
+
+A Go module update needs one more change than Renovate can make. `vendorHash` in
+`nix/package.nix` is the hash of the vendored module tree, so every `go.mod`/`go.sum` change
+invalidates it, and Renovate's hosted app cannot run the command that recomputes it.
+`.github/workflows/vendor-hash.yml` closes that gap on Renovate's branches:
+
+| Step | Who                    | What happens                                                           |
+| ---- | ---------------------- | ---------------------------------------------------------------------- |
+| 1    | Renovate               | Pushes the `go.mod`/`go.sum` bump; `nix` fails with a hash mismatch.   |
+| 2    | `vendorHash / compute` | Recomputes the hash with `scripts/update-vendor-hash.sh`, read-only.   |
+| 3    | `vendorHash / commit`  | Commits the new hash to the branch as `github-actions[bot]`.           |
+| 4    | GitHub                 | The push starts the four checks again, now on the fix commit.          |
+| 5    | GitHub                 | The checks pass and auto-merge squashes the pull request.              |
+
+Step 4 depends on how the fix commit is pushed. GitHub holds the runs caused by a
+`GITHUB_TOKEN` push until someone clicks **Approve workflows to run**, and checks from a
+`workflow_dispatch` run do not count toward required status checks, so the workflow pushes
+with a write deploy key when the `VENDOR_HASH_DEPLOY_KEY` secret is set:
+
+| `VENDOR_HASH_DEPLOY_KEY` | Push uses      | After the fix commit                           |
+| ------------------------ | -------------- | ---------------------------------------------- |
+| set                      | the deploy key | Checks start on their own, with no one needed. |
+| not set                  | `GITHUB_TOKEN` | Checks wait for one click on the pull request. |
+
+To set it up once (the key can only push to this repository, and `main` stays behind its
+ruleset):
+
+```sh
+key=$(mktemp -d)/vendor-hash
+ssh-keygen -q -t ed25519 -N "" -C "zap-bridge vendorHash workflow" -f "$key"
+gh repo deploy-key add "$key.pub" --allow-write --title "vendorHash workflow"
+gh secret set VENDOR_HASH_DEPLOY_KEY < "$key"
+rm -r "$(dirname "$key")"
+```
+
+The workflow only acts on `renovate/**` branches of this repository opened by
+`renovate[bot]`, never on a fork. It cannot loop: the deploy key push starts it again, and
+that run stops at once because the head commit is the fix. `gitIgnoredAuthors` in
+`renovate.json` tells Renovate the fix commit is not a human edit, so it keeps rebasing the
+branch; after a rebase the workflow fixes the new commit again.
+
+After changing `go.mod` by hand, run the same script before pushing:
+
+```sh
+./scripts/update-vendor-hash.sh   # rewrites vendorHash in nix/package.nix
+```
