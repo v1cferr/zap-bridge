@@ -34,7 +34,7 @@ func (m *Media) Import(ctx context.Context, item store.Media, src string) (store
 	if err != nil {
 		return store.Media{}, err
 	}
-	f, err := os.Open(real)
+	f, err := os.Open(real) //nolint:gosec // checkImportPath confined it to ImportRoot
 	if err != nil {
 		return store.Media{}, err
 	}

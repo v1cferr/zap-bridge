@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"mime"
 	"os"
 	"path/filepath"
@@ -82,23 +83,32 @@ func mediaPart(msg *waE2E.Message) (part, bool) {
 	switch {
 	case msg.GetImageMessage() != nil:
 		m := msg.GetImageMessage()
-		return part{KindImage, m.GetMimetype(), "", m.GetCaption(), int64(m.GetFileLength()), m.GetJPEGThumbnail()}, true
+		return part{KindImage, m.GetMimetype(), "", m.GetCaption(), fileSize(m.GetFileLength()), m.GetJPEGThumbnail()}, true
 	case msg.GetVideoMessage() != nil:
 		m := msg.GetVideoMessage()
-		return part{KindVideo, m.GetMimetype(), "", m.GetCaption(), int64(m.GetFileLength()), m.GetJPEGThumbnail()}, true
+		return part{KindVideo, m.GetMimetype(), "", m.GetCaption(), fileSize(m.GetFileLength()), m.GetJPEGThumbnail()}, true
 	case msg.GetAudioMessage() != nil:
 		m := msg.GetAudioMessage()
-		return part{KindAudio, m.GetMimetype(), "", "", int64(m.GetFileLength()), nil}, true
+		return part{KindAudio, m.GetMimetype(), "", "", fileSize(m.GetFileLength()), nil}, true
 	case msg.GetDocumentMessage() != nil:
 		m := msg.GetDocumentMessage()
-		return part{KindDocument, m.GetMimetype(), m.GetFileName(), m.GetCaption(), int64(m.GetFileLength()), m.GetJPEGThumbnail()}, true
+		return part{KindDocument, m.GetMimetype(), m.GetFileName(), m.GetCaption(), fileSize(m.GetFileLength()), m.GetJPEGThumbnail()}, true
 	case msg.GetDocumentWithCaptionMessage().GetMessage().GetDocumentMessage() != nil:
 		return mediaPart(msg.GetDocumentWithCaptionMessage().GetMessage())
 	case msg.GetStickerMessage() != nil:
 		m := msg.GetStickerMessage()
-		return part{KindSticker, m.GetMimetype(), "", "", int64(m.GetFileLength()), nil}, true
+		return part{KindSticker, m.GetMimetype(), "", "", fileSize(m.GetFileLength()), nil}, true
 	}
 	return part{}, false
+}
+
+// fileSize converts a protobuf file length to int64, clamping at
+// math.MaxInt64 so the conversion cannot overflow (gosec G115).
+func fileSize(v uint64) int64 {
+	if v > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(v)
 }
 
 // needsProcessing is the processing state a freshly downloaded item of kind starts in.
@@ -288,7 +298,7 @@ func (m *Media) chatDir(chat string) (string, error) {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return "", err
 		}
-		if err := os.Chmod(d, 0o700); err != nil {
+		if err := os.Chmod(d, 0o700); err != nil { //nolint:gosec // 0700: directories need the execute bit
 			return "", err
 		}
 	}

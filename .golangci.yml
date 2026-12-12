@@ -12,6 +12,14 @@ linters:
     - revive
     - staticcheck
     - unused
+  exclusions:
+    rules:
+      # Tests only read back files they created under t.TempDir(), so a
+      # variable path is not an inclusion risk there.
+      - path: _test\.go$
+        linters:
+          - gosec
+        text: "G304"
 
 formatters:
   enable:

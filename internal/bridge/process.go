@@ -29,7 +29,7 @@ type OSExec struct{}
 
 // Run implements Exec.
 func (OSExec) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+	return exec.CommandContext(ctx, name, args...).CombinedOutput() //nolint:gosec // name and args come from operator config
 }
 
 // Processor pre-processes downloaded media in the background, one item at a time:
@@ -186,7 +186,7 @@ func (p *Processor) transcribe(ctx context.Context, path string) (string, error)
 		"-np", "-nt", "-otxt", "-of", base, "-f", wav); err != nil {
 		return "", toolError("whisper-cli", err, out)
 	}
-	text, err := os.ReadFile(base + ".txt")
+	text, err := os.ReadFile(base + ".txt") //nolint:gosec // base is inside our own temp dir
 	if err != nil {
 		return "", fmt.Errorf("whisper-cli wrote no transcript: %w", err)
 	}
@@ -209,7 +209,7 @@ func (p *Processor) extractFrames(ctx context.Context, path string) ([]string, e
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // 0700: directories need the execute bit
 		return nil, err
 	}
 	n := max(p.Frames, 1)

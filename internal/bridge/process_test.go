@@ -35,10 +35,10 @@ func (f *fakeExec) Run(_ context.Context, name string, args ...string) ([]byte, 
 	case "ffprobe":
 		return []byte("12.5\n"), nil
 	case "ffmpeg":
-		return nil, os.WriteFile(args[len(args)-1], []byte("out"), 0o644)
+		return nil, os.WriteFile(args[len(args)-1], []byte("out"), 0o600)
 	case "whisper-cli":
 		i := slices.Index(args, "-of")
-		return nil, os.WriteFile(args[i+1]+".txt", []byte("  bom dia a todos \n"), 0o644)
+		return nil, os.WriteFile(args[i+1]+".txt", []byte("  bom dia a todos \n"), 0o600)
 	}
 	return nil, errors.New("unexpected program " + name)
 }

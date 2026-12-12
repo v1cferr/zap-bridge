@@ -260,7 +260,7 @@ func (b *Bridge) handleMediaFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "file is outside the media directory")
 		return
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // confined to the media dir just above
 	if err != nil {
 		writeError(w, http.StatusNotFound, "file missing: "+err.Error())
 		return
