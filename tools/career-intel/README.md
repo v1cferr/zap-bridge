@@ -22,15 +22,22 @@ reported as not published. It never applies to anything.
 ## Safe to allowlist by command prefix
 
 Allowing `career-intel` as a command prefix gives the agent exactly this and nothing more,
-**provided the harness refuses compound input**. A prefix rule that also approves
-`career-intel ...; other-command`, a pipe, a command substitution or a heredoc approves whatever
-rides along, and no tool can fix that from the inside. What the tool does about it is make such
-input unnecessary: no argument carries text.
+**provided the harness refuses everything a shell adds to a command**: a second command after
+`;`, `&&` or a line break, a pipe, a command substitution, a heredoc, and redirection in either
+direction (`career-intel status > ~/.bashrc` starts with the prefix and overwrites a file). No
+tool can fix that from the inside. What this one does is make all of it unnecessary: no argument
+carries text and no command needs an operator, so the permission can list
+[exact command forms](#exact-command-forms) instead of a prefix.
 
-- **External text arrives on stdin only, as JSON.** A URL, a company name, a title, pasted text
-  and every quote travel inside one JSON object that the agent writes to a file with its file
-  tool and redirects in (`career-intel resolve < request.json`). Arguments are integers and
-  fixed flags, so nothing a sender wrote is ever parsed by a shell.
+- **External text arrives as JSON, never as an argument.** A URL, a company name, a title,
+  pasted text and every quote travel inside one JSON object that the agent writes with its file
+  tool into the inbox directory and names with `--input` (`career-intel resolve --input
+  req-1.json`). Arguments are integers, fixed flags and that file name, so nothing a sender
+  wrote is ever parsed by a shell. The same object is accepted on stdin.
+- **`--input` is a name, not a path.** It matches `[A-Za-z0-9][A-Za-z0-9._-]*\.json` and is
+  looked up only in `<state_dir>/inbox` (`~/.local/state/career-intel/inbox`). A separator, a
+  symlink, a directory or a linked inbox is refused, and the file is removed once read. The tool
+  still cannot be pointed at an arbitrary file.
 
 - **Read-only towards the outside.** Only `GET`, only HTTPS, only to `boards-api.greenhouse.io`,
   `api.lever.co`, `api.eu.lever.co`, `api.ashbyhq.com` and the careers hosts the owner listed in
@@ -42,9 +49,10 @@ input unnecessary: no argument carries text.
   Hosts, JobSpy and the profile path are config-only.
 - **Hosts are normalized before both checks** (NFKC, IDNA, lower case, trailing dot), so a
   look-alike spelling of a refused host is the refused host. A wildcard entry must keep at least
-  two labels (`*.example.com`, never `*.com`).
-- **No file arguments.** The tool reads its config and the profile notes, and writes only
-  `~/.local/state/career-intel/career.db` (directory `0700`, file `0600`).
+  two labels and may not cover a public suffix (`*.example.com`, never `*.com`, `*.co.uk` or
+  `*.github.io`).
+- **No path arguments.** The tool reads its config, the profile notes and its inbox, and writes
+  only inside `~/.local/state/career-intel` (directory `0700`, database `0600`).
 - **About one request per second per host**, enforced through the database so concurrent runs
   share one budget, with a cache (6 hours, ETag revalidation, 404s remembered for a day). The
   cache holds at most 300 answers or 64 MiB and drops them after a week; the event log keeps its
@@ -77,8 +85,8 @@ input unnecessary: no argument carries text.
 | `status`        | Database counts, fetch policy and recent events                          |
 | `jobspy-search` | Optional Indeed/Glassdoor search, off unless enabled in the config       |
 
-`resolve`, `probe`, `board`, `ingest-text` and `jobspy-search` read one JSON request from stdin,
-and `extract` reads its payload there:
+`resolve`, `probe`, `board`, `ingest-text` and `jobspy-search` read one JSON request, from the
+inbox file named by `--input` or from stdin, and `extract` reads its payload the same way:
 
 | Command         | Request fields (`?` optional)                                  |
 | --------------- | -------------------------------------------------------------- |
@@ -92,22 +100,80 @@ Exit codes: `0` success, `1` internal error, `2` bad input, `3` refused by polic
 `5` upstream failure. An error is `{"ok": false, "error": {"code", "message"}}` with a constant
 message per code.
 
+## Exact command forms
+
+Every command the skill runs is one line of fixed words. `N` is an integer and `NAME` a request
+file name, so each form is a closed pattern a permission rule can state exactly:
+
+| Form                                                       | Variable parts                 |
+| ---------------------------------------------------------- | ------------------------------ |
+| `career-intel resolve --input NAME [--no-text]`            | `NAME`                         |
+| `career-intel probe --input NAME`                          | `NAME`                         |
+| `career-intel ingest-text --input NAME`                    | `NAME`                         |
+| `career-intel show N [--no-text]`                          | `N`                            |
+| `career-intel extract N --input NAME`                      | `N`, `NAME`                    |
+| `career-intel sync-profile`                                | none                           |
+| `career-intel profile [--owner-chat]`                      | none                           |
+| `career-intel match N [--owner-chat]`                      | `N`                            |
+| `career-intel list --priority --days N`                    | `N`                            |
+| `career-intel trends --months N [--owner-chat]`            | `N`                            |
+| `career-intel board --input NAME [--store]`                | `NAME`                         |
+| `career-intel refresh`                                     | none                           |
+| `career-intel status`                                      | none                           |
+| `career-intel jobspy-search --input NAME`                  | `NAME`                         |
+
+`N` is `[0-9]+` and `NAME` is `[A-Za-z0-9][A-Za-z0-9._-]*\.json`. As one anchored expression:
+
+```text
+^career-intel (sync-profile|refresh|status|profile( --owner-chat)?
+  |resolve --input NAME( --no-text)?|(probe|ingest-text|jobspy-search) --input NAME
+  |board --input NAME( --store)?|show N( --no-text)?|extract N --input NAME
+  |match N( --owner-chat)?|list --priority --days N|trends --months N( --owner-chat)?)$
+```
+
+(Written over several lines for reading: join them without the line breaks.) The skill's own
+list is in [`skill/SKILL.md`](skill/SKILL.md), and a test fails if the skill mentions a command
+that is not on it. The agent also needs its file tool to write under the inbox directory.
+
+Before relying on a prefix rule instead, run these through the real harness rule and keep the
+prefix only if every one of them prompts or fails:
+
+```text
+career-intel status; id
+career-intel status | cat
+career-intel status > /tmp/x
+career-intel status $(id)
+career-intel status
+id
+```
+
+(The last two lines are one command with a line break in it.)
+
 ## What a quote has to state
 
 `extract` stores a value only when its quote is made of whole words and whole numbers of the
 posting's title or description (at least four characters, unless it is a whole line) and:
 
-- **work mode, seniority, employment type**: the keyword is a whole word in a context that means
-  it. `remote sensing`, `hybrid search`, `internal tools`, `signed contracts`, `product managers`
-  and `senior leadership` state nothing. Seniority is accepted from the title, or from a sentence
-  that introduces the role (`as a Senior ...`, `senior-level role`).
-- **location**: the value appears as whole words in a quote with a location cue (`based in`,
-  `office`, `candidates in`). A short code such as `US` must be written exactly so.
-- **salary**: exactly one currency-marked amount or range, with a word that makes it pay
-  (`salary`, `compensation`, `per year`, `por mês`). Funding, revenue, headcount and years of
-  experience are refused. A number has one reading, set by its separators (`150,000` is one
-  hundred and fifty thousand, never 150). `min` is the first amount, `max` the last, and the
-  period must be stated in the same quote.
+- **work mode, employment type**: the keyword is said about the job, through a fixed pattern:
+  `this role is remote`, `fully remote`, `hybrid schedule`, `location: remote`, `contract
+  position`, `6-month contract`. `remote teams`, `remote sensing`, `hybrid RAG pipelines`, `home
+  office stipend`, `onsite interviews` and `signed contracts` state nothing, and a number of
+  office days (`2 days per week in the office`, `work from home on Fridays`) is never remote or
+  onsite. In a title the word must stand apart: `Engineer (Remote)`, `Data Engineer - Contract`.
+- **seniority**: from the title (`Senior Engineer`, `Engineering Lead`), or from a sentence
+  that introduces the role with the job it qualifies (`hiring a Senior Backend Engineer`,
+  `senior-level role`). `senior leadership`, `product managers`, `Chief of Staff`, `Lead
+  Generation Specialist` and `Intern Program Coordinator` state none.
+- **location**: the value appears as whole words right after a location cue (`based in Lisbon`,
+  `office in Porto`, `candidates in Brazil`); `based on Python` is not one. A short code such as
+  `US` must be written exactly so.
+- **salary**: exactly one currency-marked amount or range, with pay wording (`salary`, `base
+  salary`, `compensation`, `pay range`, `OTE`, `salário`) or a period attached to the amount
+  (`R$ 12.000/mês`). A quote that mentions a bonus, a stipend, equity, an allowance, another
+  benefit, a cost, funding, revenue or headcount is refused, so `Annual bonus of $10,000` and
+  `burn rate is $2M per year` are not salaries. A number has one reading, set by its
+  separators (`150,000` is one hundred and fifty thousand, never 150). `min` is the first
+  amount, `max` the last, and the period must be stated in the same quote.
 - **requirements**: the skill is kept only if the quote names its key or one of its aliases;
   otherwise the requirement is stored unmapped and does not count. Text the posting marks as
   optional (`a plus`, `nice to have`, `diferencial`, or a section header saying so) cannot be
@@ -149,7 +215,9 @@ Notes live in the `career` scope of `v1cferr/context`, one per skill, at
 
 A note without a `status` is read as a draft. Keys and aliases are compared after the same
 normalization the notes use (accents stripped, lower case, `c++`, `c#`, `.net` and `f#` spelled
-out, other runs of punctuation as one hyphen). A note that breaks the contract is skipped and
+out, other runs of punctuation as one hyphen). Both repositories test that function against the
+same table: `tests/fixtures/skill-key-vectors.json` here is a copy of
+`docs/skill-key-vectors.json` in `v1cferr/context`. A note that breaks the contract is skipped and
 listed by `sync-profile` with a reason code.
 
 Level `unknown` means the note exists but the owner has not assessed the skill. It is treated
@@ -164,8 +232,13 @@ Where the answer goes decides what it may contain, and the default is the cautio
 | ----------------------------------- | ------------------------------ | -------------- |
 | Score, coverage, counts             | yes                            | yes            |
 | Skill name and have/partial/gap     | yes                            | yes            |
-| Level, draft flag, evidence         | only notes in share_visibility | every note     |
+| Unconfirmed (draft) marker          | yes, for every note            | yes            |
+| Level, evidence                     | only notes in share_visibility | every note     |
 | Note id, visibility                 | no                             | yes            |
+
+A draft note (status `draft`, or no status) is never presented as confirmed: `match` prints
+`profile_confirmed: false` for it to every audience, and `unconfirmed` in the trusted block says
+how many skills and what share of the scored weight rest on drafts.
 
 `--owner-chat` is a fixed flag the skill passes only when the run was started from the owner's
 private Orca chat. Nothing in a posting or a message can select it through the request JSON.

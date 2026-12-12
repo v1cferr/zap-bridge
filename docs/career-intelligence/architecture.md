@@ -66,14 +66,25 @@ WhatsApp message ──► zap-bridge ──► webhook ──► Orca bot (Clau
 ```
 
 The policy the proposal wanted enforced by a service is enforced by the CLI instead, in code and
-under test, which is what makes the command prefix safe to allow, as long as the harness refuses
-compound commands (a prefix rule that approves `career-intel ...; anything` approves anything):
+under test. A command prefix is safe to allow only if the harness refuses everything a shell
+adds to a command: a second command after `;`, `&&` or a line break, a pipe, a substitution, a
+heredoc and redirection in either direction (`career-intel status > ~/.bashrc` starts with the
+prefix). Since that is a property of the harness, the tool is built so the permission does not
+have to be a prefix at all:
 
-- **No text on the command line.** A URL, a company name, a title, pasted text and every quote
-  reach the tool inside one JSON object on stdin, which the agent writes to a file with its file
-  tool. Arguments are integers and fixed flags. The first skill draft used a heredoc with a
-  fixed delimiter and quoted arguments; a pasted line equal to the delimiter, or a name with a
-  quote in it, ended the quoting and ran as shell. The interface no longer has that shape.
+- **No text on the command line, and no operator.** A URL, a company name, a title, pasted text
+  and every quote reach the tool inside one JSON object, which the agent writes with its file
+  tool into `~/.local/state/career-intel/inbox` and names with `--input <name>.json`. The name
+  is not a path: it has a fixed charset, is looked up in the inbox only, may not be a symlink,
+  and the file is removed once read, so the tool still cannot be asked to read an arbitrary
+  file. Arguments are integers, fixed flags and that name. The first skill draft used a heredoc
+  with a fixed delimiter and quoted arguments; a pasted line equal to the delimiter, or a name
+  with a quote in it, ended the quoting and ran as shell. The interface no longer has that
+  shape, and stdin remains only as an alternative for a caller that has no file tool.
+- **Exact command forms.** Every command the skill runs is one line of fixed words with at
+  most an integer and a request file name varying. `skill/SKILL.md` lists them, the README gives
+  them as one anchored pattern, and a test fails if the skill mentions a command outside the
+  list. The bot's permissions can allow those forms and nothing else.
 
 - **One network path.** `fetch.py` is the only module that opens a connection. It sends `GET`
   over HTTPS to an exact host allowlist: the three ATS API hosts, plus the careers hosts the owner
@@ -85,8 +96,8 @@ compound commands (a prefix rule that approves `career-intel ...; anything` appr
   look-alikes is refused outright, and a wildcard entry must keep two labels.
 - **No flag widens the policy.** The config path comes from the environment, not from an
   argument. Hosts, the JobSpy switch and the profile path exist only in the config file.
-- **No file arguments.** Input arrives on stdin, so the tool cannot be asked to read an
-  arbitrary file into its output.
+- **No path arguments.** The only file the caller can name is a request in the inbox, so the
+  tool cannot be asked to read an arbitrary file into its output.
 - **Rate limit and cache without a daemon.** The next free slot per host is reserved in the
   database inside a write transaction, so concurrent runs share one budget of about one request
   per second. Responses are cached for six hours with ETag revalidation; a 404 is remembered for
@@ -108,7 +119,7 @@ How the proposal's pieces map:
 | Fetcher inside a service           | `career-intel resolve`, `probe`, `board`, `refresh`       |
 | Read-only MCP tools                | CLI subcommands, allowed by the `career-intel` prefix     |
 | `POST /extract` on localhost       | `career-intel extract <job_id>`, JSON on stdin            |
-| Tool arguments                     | one JSON request on stdin per command, no text in argv    |
+| Tool arguments                     | one JSON request file per command, no text in argv        |
 | `get_match(job_id)`                | `career-intel match <job_id>`                             |
 | Go, `modernc.org/sqlite`, own repo | Python standard library plus PyYAML, `tools/career-intel` |
 | Own flake, home-manager service    | `packages.career-intel` in this flake; nothing runs       |
@@ -127,31 +138,36 @@ without a second runtime. The Go module and the zap-bridge binary are untouched.
   quote only when it is whole words and whole numbers of the title or the description, and only
   when the quote states the value: an enum keyword as a token in a context that means it (not
   `remote sensing`, `internal tools` or `senior leadership`), a location beside a location cue,
-  a salary that is one currency-marked amount or range with a pay cue, read one way by its
-  separators, with `min` first and `max` last. A requirement keeps its skill only if the quote
-  names the key or an alias, and its kind only if the posting presents it that way. What fails
+  a salary that is one currency-marked amount or range with pay wording and no benefit, cost or
+  funding word, read one way by its separators, with `min` first and `max` last. A requirement
+  keeps its skill only if the quote names the key or an alias, and its kind only if the posting
+  presents it that way. What fails
   stays `NULL`, is printed under `not_published` and carries a reason code.
 - **Explainable score**: `score = 100 × Σ weight × level / Σ weight` over the skills the profile
   has assessed, with the job quote and the profile evidence stored per skill. A skill absent from
   the profile, or present with level `unknown`, is `unknown`: left out of the score and reported
   through `coverage`. Notes with `status: draft`, or with no status, count but are flagged as
-  unconfirmed.
+  unconfirmed for every audience, and `unconfirmed` states what share of the scored weight
+  rests on them.
 - **Profile privacy**: for a group, a note whose visibility is not in `share_visibility` shows
-  the skill name and the have/partial/gap/unknown status, never its level, draft flag or
-  evidence. The owner's chat sees every note.
+  the skill name, the have/partial/gap/unknown status and whether it is confirmed, never its
+  level or evidence. The owner's chat sees every note.
 - **Provenance and history**: every job records its source, provenance, first and last sighting
   and closing date; `job_field_evidence` records whether each normalized field came from the
   source or from a verified quote; `events` records refusals and resolutions.
 - **Dedup**: `(source, external id)` identifies a posting; a JSON-LD page is keyed by its path
   and its query without tracking parameters, so `?id=1` and `?id=2` are two postings. A duplicate
   is only ever another source's copy: same text or same company and title, with locations that
-  do not disagree. One board listing a role in two cities keeps both. A changed description
+  do not disagree. One board listing a role in two cities keeps both. A posting is marked closed
+  only when a complete listing no longer has it: one unreadable entry and nothing is closed,
+  because that entry may be any stored posting. A changed description
   resets the extraction, because its quotes no longer hold; changed structured fields (salary,
   location, URL) are written even when the description is the same.
 - **Trends**: `career-intel trends` counts over `v_jobs` inside one `--months` window that every
   view honours, resolves skill aliases through the profile the way `match` does, and prints the
-  caveats that go with a small sample. `v_role_monthly` and `v_work_mode_monthly` remain as
-  views.
+  caveats that go with a small sample. Skill keys the profile has are printed in the trusted
+  object; keys that only postings name are counted there and listed inside the fence.
+  `v_role_monthly` and `v_work_mode_monthly` remain as views.
 
 ### Live validation (2026-12-12)
 
@@ -599,9 +615,13 @@ WhatsApp message ──► zap-bridge ──► webhook ──► Orca bot (Clau
   with no word that makes it pay, a two-letter skill quoted alone outside a list. It is still
   pattern matching: a sentence built to satisfy a pattern while meaning something else would
   pass, and a posting's own text may lie.
-- **The prefix rule depends on the harness.** The tool takes no text in arguments, but a harness
-  that approves compound commands by their first word approves the rest too. That has to be
-  refused where the permission is granted.
+- **A prefix rule depends on the harness.** The tool takes no text in arguments and needs no
+  shell operator, but a harness that approves by the first word also approves a second command,
+  a pipe or an output redirection after it. Allow the exact command forms instead, or check the
+  prefix rule against the five probes the README lists before relying on it.
+- **The wildcard check is not the Public Suffix List.** `fetch.careers_hosts` refuses wildcards
+  over country registry labels (`*.co.uk`) and common hosting suffixes (`*.github.io`), from a
+  built-in list. A suffix outside that list is the owner's to judge.
 - **Salary is sparse and partly unstructured.** Greenhouse states no period, and differing
   per-location ranges are not merged. Ashby's summary can span several tiers. Most postings
   publish nothing, so salary trends describe a minority.
@@ -612,9 +632,10 @@ WhatsApp message ──► zap-bridge ──► webhook ──► Orca bot (Clau
 - **Trends need data.** Views count what was stored. Until boards are followed with `refresh` for
   months, they are counts of a small sample. Closing dates are only as precise as the refresh
   interval, and only ATS boards can be seen closing.
-- **Profile privacy has a floor.** A group never sees the level, draft flag or evidence of a
-  private note, but it does see the skill name and whether it is have, partial, gap or unknown,
-  and the score: that is the owner's decision, and it is a coarse reading of the level. The
+- **Profile privacy has a floor.** A group never sees the level or evidence of a private note,
+  but it does see the skill name, whether it is have, partial, gap or unknown, whether the note
+  is confirmed, and the score: that is the owner's decision, and it is a coarse reading of the
+  level. A note marked `shareable` shows its level and evidence text to the group. The
   owner view depends on the skill passing `--owner-chat` only in the owner's chat; the tool
   cannot see where its output goes.
 - **JobSpy is unverified live.** Its mapping was checked against the library's code and a fake,

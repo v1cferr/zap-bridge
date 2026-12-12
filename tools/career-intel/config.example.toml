@@ -11,15 +11,16 @@
 context_path = "~/Projects/GitHub/v1cferr/context"
 career_subdir = "knowledge/career"
 # Visibilities a WhatsApp group may see. For a note with another visibility (private is the
-# contract's default) a group gets the skill name and its have/partial/gap/unknown status,
-# never the level, the draft flag or the evidence. The owner's chat (--owner-chat) sees all.
+# contract's default) a group gets the skill name, its have/partial/gap/unknown status and
+# whether the note is confirmed, never the level or the evidence. A note with a visibility
+# listed here shows its level and evidence text to the group. --owner-chat sees all.
 share_visibility = ["public", "shareable"]
 
 [fetch]
 # Careers pages whose schema.org JobPosting JSON-LD may be read. Exact hosts, or "*.example.com"
 # for subdomains. The public ATS APIs (Greenhouse, Lever, Ashby) are built in. LinkedIn is
-# refused even if listed here, and a "*" entry needs at least two labels after it ("*.com" is
-# rejected).
+# refused even if listed here, and a "*" entry may not cover a public suffix ("*.com",
+# "*.co.uk" and "*.github.io" are rejected).
 careers_hosts = []
 min_interval_s = 1.0    # per host; values below 1.0 are raised to 1.0
 cache_ttl_s = 21600     # 6 hours
