@@ -32,7 +32,13 @@
     },
     {
       "description": "Automerge patch and digest updates once the required checks pass",
-      "matchUpdateTypes": ["patch", "digest", "pinDigest", "lockFileUpdate"],
+      "matchUpdateTypes": [
+        "patch",
+        "digest",
+        "pinDigest",
+        "lockFileUpdate",
+        "lockFileMaintenance"
+      ],
       "automerge": true
     }
   ]
