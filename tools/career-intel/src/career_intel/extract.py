@@ -51,6 +51,7 @@ REASONS = {
     "salary_several_amounts": "The quote has more than one currency-marked amount or range.",
     "salary_currency_mismatch": "The quote states the amount in another currency.",
     "salary_not_pay": "The quote does not state this amount as the pay of the role.",
+    "salary_of_someone_else": "The posting states this amount as what someone else is paid.",
     "salary_amount_mismatch": "Min must be the first and max the last amount the quote states.",
     "salary_period_not_stated": "The quote does not state this pay period.",
     "bad_kind": "The requirement kind is not one of the allowed values.",
@@ -379,6 +380,16 @@ _NOT_LEVEL = re.compile(
     r"principal (?:investigator|component|components)|senior (?:living|care|citizens?|housing)"
     r")(?![a-z0-9])"
 )
+# A level that belongs to someone else: "Assistant to the Senior Director", "reporting to
+# the Engineering Manager", "Assistente da Diretora".
+_ALL_LEVELS = "|".join((_ADJECTIVE_LEVELS | _NOUN_LEVELS).values())
+_NOT_OWN_LEVEL = re.compile(
+    r"(?<![a-z0-9])(?:(?:to|for|under|with)\s(?:the|a|an|our|your)"
+    r"|(?:assistant|aide|secretary|advisor|adviser|reports?|reporting|support|supporting|"
+    r"assistente|secretari[oa]|assessor[a]?|reporta|reportando)\s(?:to|for|ao?|para|d[oa]s?))\s"
+    rf"(?:[a-z0-9-]+\s){{0,3}}?(?:{_ALL_LEVELS})(?![a-z0-9])"
+    rf"(?:\s(?:{_ALL_LEVELS})(?![a-z0-9]))*"
+)
 
 _EMPLOYMENT_WORDS = {
     "full_time": "full[\\s-]?time|tempo integral|clt|permanent|efetivo|efetiva",
@@ -436,7 +447,7 @@ def _spans(pattern: re.Pattern[str] | str, text: str, at: int = 0) -> list[Span]
 # Each of these returns where the folded quote states the value; nowhere means it does not.
 
 
-def _states_work_mode(value: str, found: Found) -> list[Span]:
+def _states_work_mode(value: str, found: Found, source: Source) -> list[Span]:
     out: list[Span] = []
     for at, sentence in _sentences(_fold(found.quote)):
         lone = _lone(found, _MODE_WORDS[value], at, sentence)
@@ -447,8 +458,12 @@ def _states_work_mode(value: str, found: Found) -> list[Span]:
     return out
 
 
-def _states_seniority(value: str, found: Found) -> list[Span]:
-    folded = _blank(_NOT_LEVEL, _fold(found.quote))
+def _states_seniority(value: str, found: Found, source: Source) -> list[Span]:
+    # Read in the title or the lines of the posting: "Senior Director" quoted out of
+    # "Assistant to the Senior Director" is still the director's level.
+    context, base = source.around(found)
+    context = _blank(_NOT_OWN_LEVEL, _blank(_NOT_LEVEL, context))
+    folded = context[base : base + len(_fold(found.quote))].replace("\n", " ")
     adjective = value in _ADJECTIVE_LEVELS
     level = rf"(?:{(_ADJECTIVE_LEVELS if adjective else _NOUN_LEVELS)[value]})"
     if found.where == "title":
@@ -465,7 +480,7 @@ def _states_seniority(value: str, found: Found) -> list[Span]:
     return [span for at, s in _sentences(folded) for span in _spans(stated, s, at)]
 
 
-def _states_employment(value: str, found: Found) -> list[Span]:
+def _states_employment(value: str, found: Found, source: Source) -> list[Span]:
     folded = _blank(_NOT_EMPLOYMENT, _fold(found.quote))
     words = _EMPLOYMENT_WORDS[value]
     if found.where == "title":
@@ -499,7 +514,7 @@ def _check_enum(name: str, value: str, found: Found, source: Source) -> str | No
     def live(spans: list[Span]) -> bool:
         return any(not _negated(context, base + a, base + b) for a, b in spans)
 
-    stated = _STATES[name](value, found)
+    stated = _STATES[name](value, found, source)
     if live(stated):
         return None
     # A keyword that states nothing is "negated" when that is why: "this role is not remote".
@@ -644,6 +659,23 @@ _NOT_PAY = _rx(
     "education", "training", "wellness", "home office", "equipment", "referral", "reward",
     "rewards", "prize", "auxilio", "vale", "ajuda de custo", "401k",
 )  # fmt: skip
+# Pay the posting reports that is not the pay of the role: "the CEO earns $500,000",
+# "our founders' salary is $1 per year". Read on the sentence of the posting, like negation.
+_SOMEONE_ELSE = (
+    r"(?:ceo|cto|cfo|coo|cio|cmo|cpo|chief [a-z]+ officer|co[\s-]?founders?|founders?|president|"
+    r"chairman|chairwoman|board members?|executives?|vp|vice president|boss|predecessor|"
+    r"competitors?|colleagues|peers|teammates|(?:your|our|hiring) (?:manager|director|lead|"
+    r"supervisor)|fundador(?:es|a|as)?|socios?|presidente|diretoria)"
+)
+_PAY_WORD = (
+    r"(?:earn(?:s|ed)?|ma(?:kes?|de)|paid|gets?|receive[sd]?|takes? home|salary|salaries|pay|"
+    r"compensation|remuneration|package|earnings|ganha[m]?|recebe[m]?|salario|remuneracao)"
+)
+_PAY_OF_SOMEONE_ELSE = re.compile(
+    rf"(?<![a-z0-9]){_SOMEONE_ELSE}(?:['’]s?)?\s(?:[a-z]+\s){{0,3}}{_PAY_WORD}(?![a-z0-9])"
+    rf"|(?<![a-z0-9]){_PAY_WORD}\s(?:of|for|to|do|da|dos|das|de)\s"
+    rf"(?:(?:the|our|a|an|o|os|as|noss[oa]s?)\s)?{_SOMEONE_ELSE}(?![a-z0-9])"
+)
 _PERIOD = {
     "year": _rx("year", "yearly", "annual", "annually", "annum", "yr", "ano", "anual", "anuais"),
     "month": _rx("month", "monthly", "mo", "mes", "mensal", "mensais"),
@@ -703,11 +735,18 @@ def _money_groups(quote: str) -> list[dict] | None:
             continue  # plain numbers: years of experience, a 401k, a headcount
         if len(group) > 2 or any(a["value"] is None for a in group):
             return None
-        out.append({"values": [a["value"] for a in group], "marks": marks, "end": group[-1]["end"]})
+        out.append(
+            {
+                "values": [a["value"] for a in group],
+                "marks": marks,
+                "start": group[0]["start"],
+                "end": group[-1]["end"],
+            }
+        )
     return out
 
 
-def _check_salary(item: dict, found: Found) -> dict | str:
+def _check_salary(item: dict, found: Found, source: Source) -> dict | str:
     out: dict[str, Any] = {}
     for key in ("min", "max"):
         value = item.get(key)
@@ -747,6 +786,14 @@ def _check_salary(item: dict, found: Found) -> dict | str:
     attached = _PAY_PERIOD.match(_fold(quote[groups[0]["end"] :]))
     if not (_PAY_CUE.search(folded) or attached) or _NOT_PAY.search(folded):
         return "salary_not_pay"
+    # The sentence of the posting around the amount, so a narrower quote changes nothing.
+    context, base = source.around(found)
+    at = base + len(_fold(quote[: groups[0]["start"]]))
+    ends = [m.end() for m in _SENTENCE_END.finditer(context, 0, at)]
+    stop = _SENTENCE_END.search(context, at + 1)
+    sentence = context[ends[-1] if ends else 0 : stop.start() if stop else len(context)]
+    if _PAY_OF_SOMEONE_ELSE.search(sentence):
+        return "salary_of_someone_else"
 
     def same(a: float | None, b: float) -> bool:
         return a is not None and abs(a - b) < 0.005
@@ -886,7 +933,7 @@ def apply(conn: sqlite3.Connection, job_id: int, payload: Any, now: str) -> tupl
             reject(name, found)
             continue
         if name == "salary":
-            checked = _check_salary(item, found)
+            checked = _check_salary(item, found, source)
             if isinstance(checked, str):
                 reject(name, checked)
                 continue

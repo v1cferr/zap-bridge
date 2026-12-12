@@ -545,9 +545,7 @@ We are hiring a Senior Data Engineer, no agencies please.
 """
 
 
-class NegatedQuotes(AppCase):
-    """A value the posting denies is not a value it states, in English or in Portuguese."""
-
+class FieldCase(AppCase):
     def ingest(self, description: str, title: str = "Backend Engineer") -> str:
         _, trusted, _ = self.run_cli(
             "ingest-text", "--company", "Globex", "--title", title, stdin=description
@@ -558,6 +556,10 @@ class NegatedQuotes(AppCase):
         item = {"value": value, "quote": quote}
         _, result, _ = self.run_cli("extract", job, stdin=json.dumps({"fields": {name: item}}))
         return result["rejected"][0]["reason"] if result["rejected"] else None
+
+
+class NegatedQuotes(FieldCase):
+    """A value the posting denies is not a value it states, in English or in Portuguese."""
 
     def test_a_negated_value_is_refused(self) -> None:
         job = self.ingest(NEGATED_POSTING)
@@ -635,6 +637,87 @@ class NegatedQuotes(AppCase):
         ]:
             job = self.ingest(AFFIRMED_POSTING, title)
             self.assertEqual(self.reason(job, name, value, title), "value_negated", title)
+
+
+SOMEONE_ELSE_POSTING = """About the company
+The CEO earns $500,000 per year.
+Our founders' salary is $1 per year.
+Your manager makes $250,000 annually.
+O CEO ganha R$ 90.000 por mês.
+O salário do presidente é R$ 80.000 por mês.
+We are hiring an assistant to the senior engineer.
+Reporting to the CTO, you will earn $150,000 per year.
+You will work with our executives. Salário: R$ 12.000/mês.
+"""
+
+
+class SomeoneElse(FieldCase):
+    """Pay and levels the posting states about another person are not the role's."""
+
+    def salary(self, job: str, quote: str, **item: object) -> str | None:
+        fields = {"salary": {"quote": quote, **item}}
+        _, result, _ = self.run_cli("extract", job, stdin=json.dumps({"fields": fields}))
+        return result["rejected"][0]["reason"] if result["rejected"] else None
+
+    def test_the_pay_of_someone_else_is_not_the_salary(self) -> None:
+        job = self.ingest(SOMEONE_ELSE_POSTING)
+        usd, brl = {"currency": "USD", "period": "year"}, {"currency": "BRL", "period": "month"}
+        cases = [
+            ("The CEO earns $500,000 per year", {"min": 500_000, **usd}),
+            # The narrower quote stands in the same sentence of the posting.
+            ("$500,000 per year", {"min": 500_000, **usd}),
+            ("salary is $1 per year", {"min": 1, **usd}),
+            ("$250,000 annually", {"min": 250_000, **usd}),
+            ("O CEO ganha R$ 90.000 por mês", {"min": 90_000, **brl}),
+            ("R$ 90.000 por mês", {"min": 90_000, **brl}),
+            ("salário do presidente é R$ 80.000 por mês", {"min": 80_000, **brl}),
+        ]
+        for quote, item in cases:
+            self.assertEqual(self.salary(job, quote, **item), "salary_of_someone_else", quote)
+        row = self.app.conn.execute("SELECT salary_min, salary_currency FROM jobs").fetchone()
+        self.assertEqual(tuple(row), (None, None))
+
+    def test_the_pay_of_the_role_next_to_someone_else_is_still_accepted(self) -> None:
+        job = self.ingest(SOMEONE_ELSE_POSTING)
+        self.assertIsNone(
+            self.salary(job, "you will earn $150,000 per year", min=150_000, currency="USD")
+        )
+        self.assertIsNone(
+            self.salary(job, "Salário: R$ 12.000/mês", min=12_000, currency="BRL", period="month")
+        )
+
+    def test_the_level_of_someone_else_is_not_the_seniority(self) -> None:
+        titles = [
+            ("Assistant to the Senior Director", "senior", "Assistant to the Senior Director"),
+            ("Assistant to the Senior Director", "director", "Assistant to the Senior Director"),
+            ("Assistant to the Senior Director", "senior", "Senior Director"),
+            ("Assistant to the Senior Director", "director", "Senior Director"),
+            ("Executive Assistant to the Managing Director", "director", "Managing Director"),
+            ("Analyst reporting to Senior Manager", "manager", "Senior Manager"),
+            ("Assistente da Diretora", "director", "Assistente da Diretora"),
+        ]
+        for title, value, quote in titles:
+            job = self.ingest(SOMEONE_ELSE_POSTING, title)
+            self.assertEqual(
+                self.reason(job, "seniority", value, quote), "value_not_stated", (title, value)
+            )
+        job = self.ingest(SOMEONE_ELSE_POSTING)
+        self.assertEqual(
+            self.reason(job, "seniority", "senior", "hiring an assistant to the senior engineer"),
+            "value_not_stated",
+        )
+
+    def test_the_level_of_the_role_is_still_accepted(self) -> None:
+        titles = [
+            ("Senior Director of Engineering", "senior"),
+            ("Senior Director of Engineering", "director"),
+            ("Senior Engineer, reporting to the CTO", "senior"),
+            ("Staff Engineer for the Platform team", "staff"),
+            ("Gerente de Engenharia", "manager"),
+        ]
+        for title, value in titles:
+            job = self.ingest(SOMEONE_ELSE_POSTING, title)
+            self.assertIsNone(self.reason(job, "seniority", value, title), (title, value))
 
 
 class ProfileAndMatch(ExtractCase):
