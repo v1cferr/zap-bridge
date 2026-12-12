@@ -5,6 +5,7 @@
   "timezone": "America/Sao_Paulo",
   "gitIgnoredAuthors": ["41898282+github-actions[bot]@users.noreply.github.com"],
   "rebaseWhen": "behind-base-branch",
+  "postUpdateOptions": ["gomodUpdateImportPaths", "gomodTidy"],
   "nix": {
     "enabled": true
   },
