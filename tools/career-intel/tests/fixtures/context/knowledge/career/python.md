@@ -15,6 +15,4 @@ aliases: [py, python3]
 evidence: "Fixture: built two production services in Python."
 ---
 
-# Python
-
 Fixture note for the career-intel tests.

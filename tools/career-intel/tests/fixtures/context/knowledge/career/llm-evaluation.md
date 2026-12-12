@@ -15,6 +15,4 @@ aliases: [evals, llm evals]
 evidence: "Fixture: private evidence that must not reach a group."
 ---
 
-# LLM evaluation
-
 Fixture note for the career-intel tests.
