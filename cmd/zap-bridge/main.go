@@ -247,14 +247,14 @@ func runGroups(ctx context.Context, opts options) error {
 	sort.Slice(groups, func(i, j int) bool { return groups[i].Name < groups[j].Name })
 	owner := policy.ExpandOwner(ctx, wa.NewClient(cli))
 	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintf(tw, "JID\tNAME\tMEMBERS\tACTIVE (%s)\n", cfg.GroupPolicy)
+	_, _ = fmt.Fprintf(tw, "JID\tNAME\tMEMBERS\tACTIVE (%s)\n", cfg.GroupPolicy)
 	for _, g := range groups {
 		status := policy.Classify(g.JID, g.Participants, owner)
 		mark := "no"
 		if status.Active() {
 			mark = "ACTIVE"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%d\t%s: %s\n", g.JID, g.Name, len(g.Participants), mark, status)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%s: %s\n", g.JID, g.Name, len(g.Participants), mark, status)
 	}
 	return tw.Flush()
 }
@@ -264,7 +264,7 @@ const joinDelay = 5 * time.Second
 
 func runJoin(ctx context.Context, opts options, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: zap-bridge join <invite-link-or-code>...")
+		return errors.New("usage: zap-bridge join <invite-link-or-code> [more...]")
 	}
 	sess, err := openSession(ctx, opts)
 	if err != nil {
@@ -305,13 +305,13 @@ func runBridge(ctx context.Context, opts options) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	rawCli, container, err := wa.Open(ctx, cfg.StateDir, opts.logLevel)
 	if err != nil {
 		return err
 	}
-	defer container.Close()
+	defer func() { _ = container.Close() }()
 	if rawCli.Store.ID == nil {
 		return errRelink
 	}

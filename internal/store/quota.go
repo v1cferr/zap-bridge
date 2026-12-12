@@ -82,7 +82,7 @@ func (s *Store) ListQuota(ctx context.Context, month string) ([]QuotaUsage, erro
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []QuotaUsage{}
 	for rows.Next() {
 		var u QuotaUsage

@@ -45,7 +45,7 @@ func TestWebhookRetriesThenSucceeds(t *testing.T) {
 
 func TestWebhookGivesUp(t *testing.T) {
 	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
@@ -60,7 +60,7 @@ func TestWebhookGivesUp(t *testing.T) {
 
 func TestWebhookDoesNotRetryClientErrors(t *testing.T) {
 	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		w.WriteHeader(http.StatusUnauthorized)
 	}))

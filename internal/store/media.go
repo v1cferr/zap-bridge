@@ -252,7 +252,7 @@ func (s *Store) queryMedia(ctx context.Context, query string, args ...any) ([]Me
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []Media{}
 	for rows.Next() {
 		m, err := scanMedia(rows)

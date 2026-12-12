@@ -76,9 +76,9 @@ func (s *Settler) busy(now time.Time) (pending bool, idle time.Duration) {
 }
 
 // Wait blocks until no background work is pending and no event arrived for quiet,
-// or until max has passed, or ctx ends. It never fails: settling is best effort.
-func (s *Settler) Wait(ctx context.Context, quiet, max time.Duration) {
-	deadline := time.Now().Add(max)
+// or until maxWait has passed, or ctx ends. It never fails: settling is best effort.
+func (s *Settler) Wait(ctx context.Context, quiet, maxWait time.Duration) {
+	deadline := time.Now().Add(maxWait)
 	tick := time.NewTicker(min(quiet/4, 250*time.Millisecond) + time.Millisecond)
 	defer tick.Stop()
 	for {

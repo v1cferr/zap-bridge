@@ -77,7 +77,7 @@ func Join(ctx context.Context, cli Joiner, args []string, delay time.Duration, o
 	for _, arg := range args {
 		fail := func(err error) {
 			failed++
-			fmt.Fprintf(out, "FAILED %s %s\n", arg, oneLine(err))
+			_, _ = fmt.Fprintf(out, "FAILED %s %s\n", arg, oneLine(err))
 		}
 		code, err := ParseInviteCode(arg)
 		if err != nil {
@@ -90,7 +90,7 @@ func Join(ctx context.Context, cli Joiner, args []string, delay time.Duration, o
 			continue
 		}
 		if member[info.JID] {
-			fmt.Fprintf(out, "ALREADY %s %s\n", info.JID, info.Name)
+			_, _ = fmt.Fprintf(out, "ALREADY %s %s\n", info.JID, info.Name)
 			continue
 		}
 		if joinedOnce {
@@ -111,7 +111,7 @@ func Join(ctx context.Context, cli Joiner, args []string, delay time.Duration, o
 			jid = info.JID
 		}
 		member[jid] = true
-		fmt.Fprintf(out, "JOINED %s %s\n", jid, info.Name)
+		_, _ = fmt.Fprintf(out, "JOINED %s %s\n", jid, info.Name)
 	}
 	return failed
 }
