@@ -686,3 +686,30 @@ so the handlers are tested with a fake client and never need a live connection.
 | `internal/store`    | `messages.db`: messages and media (pure-Go SQLite).   |
 | `internal/wa`       | whatsmeow session and the `WAClient` adapter.         |
 | `nix/`              | Package and the home-manager / NixOS modules.         |
+
+### CI quality gate
+
+Every pull request and every push to `main` runs `.github/workflows/ci.yml`. All four jobs
+must pass before a pull request can merge:
+
+| Check  | What it runs                                                                       |
+| ------ | ---------------------------------------------------------------------------------- |
+| `test` | `gofmt -l` (fails on a diff), `go vet`, `go test -race -shuffle=on -count=1 ./...` |
+| `lint` | `golangci-lint` v2 with the linters in `.golangci.yml`                             |
+| `vuln` | `govulncheck` against the Go vulnerability database                                |
+| `nix`  | `nix build` and `nix flake check`                                                  |
+
+To run the same gate locally:
+
+```sh
+gofmt -l .                       # must print nothing
+go vet ./...
+go test -shuffle=on -count=1 ./...   # CI adds -race (needs cgo, so not in the dev shell)
+nix shell nixpkgs#golangci-lint -c golangci-lint run ./...
+go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+nix build && nix flake check
+```
+
+Dependency updates come from Renovate (`renovate.json`): Go modules, GitHub Actions
+(kept pinned to commit SHAs) and the Nix flake inputs, weekly, with patch and digest
+updates merged automatically once the checks pass.
