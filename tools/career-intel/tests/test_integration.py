@@ -334,10 +334,15 @@ class BoardsAndTrends(AppCase):
         self.assertEqual(code, 0)
         self.assertEqual(trends["totals"],
                          {"postings": 4, "with_extraction": 1, "with_published_salary": 2})  # fmt: skip
-        self.assertEqual({s["skill"]: s["postings"] for s in trends["skill_demand"]},
-                         {"agents": 1, "rag": 1})  # fmt: skip
-        self.assertEqual(trends["demanded_skills_weak_or_absent_in_profile"],
-                         [{"skill": "agents", "postings": 1, "status": "unknown"}])  # fmt: skip
+        # Review round 2, D: a key that only a posting names is third-party text. The
+        # trusted block counts it; the key itself is inside the fence.
+        self.assertEqual(trends["skill_demand"],
+                         [{"skill": "rag", "postings": 1, "required_in": 0}])  # fmt: skip
+        self.assertEqual(trends["demanded_skills_weak_in_profile"], [])
+        self.assertEqual(trends["demanded_skills_absent_from_profile"], 1)
+        self.assertNotIn("agents", json.dumps(trends))
+        self.assertEqual(untrusted["skill_demand_absent_from_profile"],
+                         [{"skill": "agents", "postings": 1, "required_in": 1}])  # fmt: skip
         self.assertEqual({r["currency"] for r in trends["published_salaries"]}, {"CAD"})
         self.assertTrue(
             any(r["role"] == "ai-systems-engineering" for r in trends["roles_by_month"])
@@ -369,7 +374,7 @@ class BoardsAndTrends(AppCase):
             {"skill": "kubernetes", "postings": 1, "required_in": 1},
             {"skill": "python", "postings": 1, "required_in": 1},
         ])  # fmt: skip
-        self.assertEqual(trends["demanded_skills_weak_or_absent_in_profile"], [
+        self.assertEqual(trends["demanded_skills_weak_in_profile"], [
             {"skill": "kubernetes", "postings": 1, "status": "partial",
              "profile_level": "learning"},
         ])  # fmt: skip
@@ -411,6 +416,26 @@ class MalformedUpstreamThroughTheCli(AppCase):
         self.transport.routes[GH_BOARD] = json.dumps(board)
         code, trusted, _ = self.run_cli("board", "greenhouse", "scaleai", "--store", "--all")
         self.assertEqual((code, trusted["postings_listed"], trusted["stored"]["new"]), (0, 3, 3))
+        self.assertEqual(trusted["unreadable_entries"], 2)
+
+    def test_an_unreadable_entry_does_not_close_a_stored_posting(self) -> None:
+        # Review round 2, D: an entry that came back malformed once was dropped from the
+        # listing, so the stored posting behind it was marked closed.
+        self.run_cli("board", "greenhouse", "scaleai", "--store", "--all")
+        board = json.loads(fixture("greenhouse_board_scaleai.json"))
+        board["jobs"][0]["title"] = {"not": "a string"}
+        self.transport.routes[GH_BOARD] = json.dumps(board)
+        self.clock.advance(self.config.cache_ttl_s + 1)
+        _, trusted, _ = self.run_cli("board", "greenhouse", "scaleai")
+        self.assertEqual((trusted["unreadable_entries"], trusted["closed"]), (1, 0))
+        open_jobs = "SELECT count(*) FROM jobs WHERE closed_at IS NULL"
+        self.assertEqual(self.app.conn.execute(open_jobs).fetchone()[0], 3)
+        # A complete listing without the posting does close it.
+        del board["jobs"][0]
+        self.transport.routes[GH_BOARD] = json.dumps(board)
+        self.clock.advance(self.config.cache_ttl_s + 1)
+        _, trusted, _ = self.run_cli("board", "greenhouse", "scaleai")
+        self.assertEqual((trusted["unreadable_entries"], trusted["closed"]), (0, 1))
 
     def test_output_is_always_valid_json(self) -> None:
         import io

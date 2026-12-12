@@ -116,6 +116,30 @@ def objects(node: Any) -> list[dict]:
     return [item for item in node if isinstance(item, dict)] if isinstance(node, list) else []
 
 
+class Listing(list):
+    """The postings of one board answer, and how many of its entries could not be read."""
+
+    skipped: int = 0
+
+
+def listing(build: Callable[..., Posting | None], org: str, items: list,
+            keep: Callable[[dict], bool] = lambda _: True) -> Listing:  # fmt: skip
+    """Build every entry of a board array. An entry that is not an object, has no id or has
+    an undocumented shape is counted in `skipped`, so the caller knows the listing is not
+    the whole board."""
+    out = Listing()
+    for item in items:
+        if not isinstance(item, dict) or not item.get("id"):
+            out.skipped += 1
+        elif keep(item):
+            posting = guarded(build, org, item)
+            if posting is None:
+                out.skipped += 1
+            else:
+                out.append(posting)
+    return out
+
+
 def guarded(build: Callable[..., Posting | None], *args: Any) -> Posting | None:
     """Build one posting from untrusted JSON; None when its shape is not what was documented.
 

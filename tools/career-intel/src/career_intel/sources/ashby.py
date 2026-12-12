@@ -7,9 +7,10 @@ from urllib.parse import quote
 
 from ..errors import UpstreamError
 from ..model import (
+    Listing,
     Posting,
-    guarded,
     iso_datetime,
+    listing,
     norm_currency,
     norm_employment_type,
     norm_period,
@@ -64,7 +65,7 @@ def _posting(org: str, job: dict) -> Posting:
     return posting
 
 
-def parse_board(org: str, body: str) -> list[Posting]:
+def parse_board(org: str, body: str) -> Listing:
     try:
         data = json.loads(body)
     except ValueError as exc:
@@ -73,11 +74,7 @@ def parse_board(org: str, body: str) -> list[Posting]:
         raise UpstreamError("malformed_response")
     if not isinstance(data.get("jobs"), list):
         raise UpstreamError("malformed_response")
-    return [
-        p
-        for j in objects(data["jobs"])
-        if j.get("id") and j.get("isListed", True) and (p := guarded(_posting, org, j))
-    ]
+    return listing(_posting, org, data["jobs"], lambda j: j.get("isListed", True))
 
 
 def parse_job(org: str, job_id: str, body: str) -> Posting | None:
