@@ -13,7 +13,15 @@ from typing import Any
 
 from ..config import JOBSPY_ALLOWED_SITES, Config
 from ..errors import PolicyError, UpstreamError, UsageError
-from ..model import Posting, iso_datetime, norm_currency, norm_employment_type, norm_period, number
+from ..model import (
+    Posting,
+    guarded,
+    iso_datetime,
+    norm_currency,
+    norm_employment_type,
+    norm_period,
+    number,
+)
 from ..textutil import clean_text
 
 
@@ -57,43 +65,48 @@ def search(config: Config, site: str, query: str, location: str | None, results:
     except Exception as exc:  # noqa: BLE001 - third-party scraper: any failure is upstream
         raise UpstreamError("jobspy_failed", detail={"error": str(exc)[:500]}) from exc
 
-    out: list[Posting] = []
-    for row in frame.to_dict("records"):
-        row = {k: _clean(v) for k, v in row.items()}
-        # Defense in depth: drop anything that is not the site that was asked for.
-        if str(row.get("site") or "").lower() != site:
-            continue
-        title, description = row.get("title"), row.get("description")
-        if not (row.get("id") and title and description):
-            continue
-        posting = Posting(
-            source=site,
-            external_id=str(row["id"]),
-            company=str(row["company"]) if row.get("company") else None,
-            url=row.get("job_url"),
-            title=str(title).strip(),
-            description_text=clean_text(str(description)),
-            location=str(row["location"]) if row.get("location") else None,
-            employment_type=norm_employment_type(row.get("job_type")),
-            published_at=iso_datetime(row.get("date_posted")),
-            provenance="jobspy",
-            raw={
-                k: (v if isinstance(v, str | int | float | bool) else str(v))
-                for k, v in row.items()
-                if v is not None
-            },  # fmt: skip
-        )
-        # JobSpy can also guess a salary by parsing the description. Only the site's own
-        # structured value counts as published here.
-        if row.get("salary_source") == "direct_data":
-            low, high = number(row.get("min_amount")), number(row.get("max_amount"))
-            currency = norm_currency(row.get("currency"))
-            if currency and (low or high):
-                posting.salary_min, posting.salary_max = low, high
-                posting.salary_currency = currency
-                posting.salary_period = norm_period(
-                    {"yearly": "year", "monthly": "month", "weekly": "week", "daily": "day",
-                     "hourly": "hour"}.get(str(row.get("interval") or "").lower())
-                )  # fmt: skip
-        out.append(posting)
-    return out
+    try:
+        rows = list(frame.to_dict("records"))
+    except Exception as exc:  # noqa: BLE001 - whatever the library returned is not a table
+        raise UpstreamError("jobspy_failed") from exc
+    return [p for row in rows if isinstance(row, dict) and (p := guarded(_posting, site, row))]
+
+
+def _posting(site: str, row: dict) -> Posting | None:
+    row = {k: _clean(v) for k, v in row.items()}
+    # Defense in depth: drop anything that is not the site that was asked for.
+    if str(row.get("site") or "").lower() != site:
+        return None
+    title, description = row.get("title"), row.get("description")
+    if not (row.get("id") and title and description):
+        return None
+    posting = Posting(
+        source=site,
+        external_id=str(row["id"]),
+        company=str(row["company"]) if row.get("company") else None,
+        url=row.get("job_url"),
+        title=str(title).strip(),
+        description_text=clean_text(str(description)),
+        location=str(row["location"]) if row.get("location") else None,
+        employment_type=norm_employment_type(row.get("job_type")),
+        published_at=iso_datetime(row.get("date_posted")),
+        provenance="jobspy",
+        raw={
+            k: (v if isinstance(v, str | int | float | bool) else str(v))
+            for k, v in row.items()
+            if v is not None
+        },  # fmt: skip
+    )
+    # JobSpy can also guess a salary by parsing the description. Only the site's own
+    # structured value counts as published here.
+    if row.get("salary_source") == "direct_data":
+        low, high = number(row.get("min_amount")), number(row.get("max_amount"))
+        currency = norm_currency(row.get("currency"))
+        if currency and (low or high):
+            posting.salary_min, posting.salary_max = low, high
+            posting.salary_currency = currency
+            posting.salary_period = norm_period(
+                {"yearly": "year", "monthly": "month", "weekly": "week", "daily": "day",
+                 "hourly": "hour"}.get(str(row.get("interval") or "").lower())
+            )  # fmt: skip
+    return posting

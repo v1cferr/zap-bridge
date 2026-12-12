@@ -264,6 +264,38 @@ class BoardsAndTrends(AppCase):
         self.assertEqual(untrusted["companies"][0]["company"], "Cohere")
 
 
+class MalformedUpstreamThroughTheCli(AppCase):
+    """Review finding 10, end to end: the error contract holds and other boards go on."""
+
+    def test_a_malformed_board_is_an_error_object_and_refresh_continues(self) -> None:
+        from career_intel.config import Board
+
+        self.transport.routes[GH_BOARD] = '{"jobs": {"not": "a list"}}'
+        code, trusted, _ = self.run_cli("board", "greenhouse", "scaleai")
+        self.assertEqual((code, trusted["error"]["code"]), (5, "malformed_response"))
+        self.config.boards = [Board("greenhouse", "scaleai"), Board("ashby", "cohere")]
+        code, trusted, _ = self.run_cli("refresh")
+        self.assertEqual(code, 0)
+        self.assertEqual(trusted["boards"][0]["error"], "malformed_response")
+        self.assertEqual(trusted["boards"][1]["stored"]["new"], 2)
+
+    def test_a_board_with_junk_entries_still_lists_the_good_ones(self) -> None:
+        board = json.loads(fixture("greenhouse_board_scaleai.json"))
+        board["jobs"][1]["location"] = "a string"
+        board["jobs"] += ["junk", {"id": 9, "title": None}]
+        self.transport.routes[GH_BOARD] = json.dumps(board)
+        code, trusted, _ = self.run_cli("board", "greenhouse", "scaleai", "--store", "--all")
+        self.assertEqual((code, trusted["postings_listed"], trusted["stored"]["new"]), (0, 3, 3))
+
+    def test_output_is_always_valid_json(self) -> None:
+        import io
+
+        from career_intel import output
+
+        with self.assertRaises(ValueError):
+            output.emit({"salary": float("inf")}, None, io.StringIO())
+
+
 class UntrustedOutput(AppCase):
     def test_external_text_is_fenced_with_a_fresh_nonce(self) -> None:
         nonces = set()

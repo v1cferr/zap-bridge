@@ -391,6 +391,8 @@ class App:
                                                            "stored", "closed")}})  # fmt: skip
             except CareerIntelError as exc:
                 results.append({"ats": b.ats, "org": b.org, "error": exc.code})
+            except Exception:  # noqa: BLE001 - one board must not abort the others
+                results.append({"ats": b.ats, "org": b.org, "error": "internal_error"})
         return {"ok": True, "boards": results}, None
 
     # ---- sender-provided text ----------------------------------------------------------
