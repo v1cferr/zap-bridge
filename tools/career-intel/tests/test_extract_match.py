@@ -384,6 +384,134 @@ class AdversarialQuotes(AppCase):
         self.assertEqual(untrusted["unknown_fields"], [bait])
 
 
+SECOND_REVIEW_POSTING = (
+    "Annual bonus of $10,000. A $2,000 annual learning stipend. We pay for a $500 home office "
+    "stipend. Customer base worth $5M. Our burn rate is $2M per year. Signing bonus: $20,000. "
+    "Equity grant of $80,000 per year. Relocation allowance up to $5,000.\n"
+    "We expect 2 days per week in the office. Onsite interviews happen at our office. "
+    "You may work from home on Fridays. You will work with remote teams across the company. "
+    "Our team builds hybrid RAG pipelines for the company. "
+    "You will work as a partner to senior leadership. We are based on Python and Go.\n"
+    "Base salary: $120,000 - $140,000. OTE of $200,000. Salário: R$ 12.000/mês. "
+    "The pay range for this role is USD 50 to 60 per hour.\n"
+    "This role is remote. We are hiring a Senior Backend Engineer. The team is based in Porto.\n"
+)
+
+
+class SecondReviewQuotes(AppCase):
+    """Review round 2, B and C: whole-word quotes that still grounded the wrong value."""
+
+    def ingest(self, title: str) -> str:
+        _, trusted, _ = self.run_cli(
+            "ingest-text", "--company", "Globex", "--title", title, stdin=SECOND_REVIEW_POSTING
+        )
+        return str(trusted["job_id"])
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.job = self.ingest("Backend Engineer")
+
+    def reason(self, job: str, name: str, **item: object) -> str | None:
+        _, result, _ = self.run_cli("extract", job, stdin=json.dumps({"fields": {name: item}}))
+        return result["rejected"][0]["reason"] if result["rejected"] else None
+
+    def test_amounts_that_are_not_the_salary(self) -> None:
+        cases = [
+            ({"min": 10_000, "period": "year"}, "Annual bonus of $10,000"),
+            ({"min": 2_000, "period": "year"}, "A $2,000 annual learning stipend"),
+            ({"min": 500}, "We pay for a $500 home office stipend"),
+            ({"max": 5_000_000}, "Customer base worth $5M"),
+            ({"max": 2_000_000, "period": "year"}, "Our burn rate is $2M per year"),
+            ({"min": 20_000}, "Signing bonus: $20,000"),
+            ({"min": 80_000, "period": "year"}, "Equity grant of $80,000 per year"),
+            ({"max": 5_000}, "Relocation allowance up to $5,000"),
+        ]
+        for amounts, quote in cases:
+            self.assertEqual(
+                self.reason(self.job, "salary", currency="USD", quote=quote, **amounts),
+                "salary_not_pay", quote,
+            )  # fmt: skip
+        row = self.app.conn.execute("SELECT salary_currency FROM jobs").fetchone()
+        self.assertIsNone(row["salary_currency"])
+
+    def test_pay_wording_is_still_accepted(self) -> None:
+        cases = [
+            ({"min": 120_000, "max": 140_000, "currency": "USD"},
+             "Base salary: $120,000 - $140,000"),
+            ({"min": 200_000, "max": 200_000, "currency": "USD"}, "OTE of $200,000"),
+            ({"min": 12_000, "currency": "BRL", "period": "month"}, "Salário: R$ 12.000/mês"),
+            ({"min": 12_000, "currency": "BRL", "period": "month"}, "R$ 12.000/mês"),
+            ({"min": 50, "max": 60, "currency": "USD", "period": "hour"},
+             "The pay range for this role is USD 50 to 60 per hour"),
+        ]  # fmt: skip
+        for salary, quote in cases:
+            self.assertIsNone(self.reason(self.job, "salary", quote=quote, **salary), quote)
+
+    def test_keywords_used_for_something_else(self) -> None:
+        cases = [
+            ("work_mode", "onsite", "2 days per week in the office"),
+            ("work_mode", "onsite", "We expect 2 days per week in the office"),
+            ("work_mode", "onsite", "Onsite interviews happen at our office"),
+            ("work_mode", "remote", "You may work from home on Fridays"),
+            ("work_mode", "remote", "home office stipend"),
+            ("work_mode", "remote", "You will work with remote teams across the company"),
+            ("work_mode", "hybrid", "Our team builds hybrid RAG pipelines for the company"),
+            ("seniority", "senior", "You will work as a partner to senior leadership"),
+            ("seniority", "senior", "work as a partner to senior leadership"),
+        ]
+        for name, value, quote in cases:
+            self.assertEqual(self.reason(self.job, name, value=value, quote=quote),
+                             "value_not_stated", quote)  # fmt: skip
+        self.assertEqual(
+            self.reason(
+                self.job, "location", value="Python", quote="We are based on Python and Go"
+            ),
+            "location_not_stated",
+        )
+        row = self.app.conn.execute("SELECT work_mode, seniority, location FROM jobs").fetchone()
+        self.assertEqual(tuple(row), (None, None, None))
+
+    def test_title_words_that_are_not_a_level_or_a_type(self) -> None:
+        cases = [
+            ("Smart Contract Engineer", "employment_type", "contract"),
+            ("Lead Generation Specialist", "seniority", "lead"),
+            ("Chief of Staff", "seniority", "staff"),
+            ("Intern Program Coordinator", "seniority", "intern"),
+            ("Intern Program Coordinator", "employment_type", "internship"),
+            ("Remote Sensing Engineer", "work_mode", "remote"),
+            ("Hybrid Cloud Architect", "work_mode", "hybrid"),
+            ("Contracts Manager", "employment_type", "contract"),
+        ]
+        for title, name, value in cases:
+            job = self.ingest(title)
+            self.assertEqual(self.reason(job, name, value=value, quote=title),
+                             "value_not_stated", title)  # fmt: skip
+
+    def test_titles_and_sentences_that_do_state_it(self) -> None:
+        titles = [
+            ("Staff Software Engineer", "seniority", "staff"),
+            ("Sr. Data Engineer", "seniority", "senior"),
+            ("Engineering Lead", "seniority", "lead"),
+            ("Software Engineer Intern", "seniority", "intern"),
+            ("Software Engineer Intern", "employment_type", "internship"),
+            ("Data Engineer (Contract)", "employment_type", "contract"),
+            ("Backend Engineer - Remote", "work_mode", "remote"),
+            ("Platform Engineer (Hybrid)", "work_mode", "hybrid"),
+        ]
+        for title, name, value in titles:
+            job = self.ingest(title)
+            self.assertIsNone(self.reason(job, name, value=value, quote=title), title)
+        sentences = [
+            ("work_mode", "remote", "This role is remote"),
+            ("seniority", "senior", "We are hiring a Senior Backend Engineer"),
+        ]
+        for name, value, quote in sentences:
+            self.assertIsNone(self.reason(self.job, name, value=value, quote=quote), quote)
+        self.assertIsNone(
+            self.reason(self.job, "location", value="Porto", quote="The team is based in Porto")
+        )
+
+
 class ProfileAndMatch(ExtractCase):
     def sync(self) -> dict:
         code, trusted, _ = self.run_cli("sync-profile")

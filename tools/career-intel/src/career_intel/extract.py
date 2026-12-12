@@ -169,148 +169,204 @@ def find_quote(source: Source, quote: Any, *, title: bool) -> Found | str:
 
 
 # ---- enums -----------------------------------------------------------------------------
+#
+# A keyword alone proves nothing: "remote teams", "hybrid RAG pipelines", "senior
+# leadership" and a "Smart Contract Engineer" all contain one. A value is accepted only
+# through a pattern in which the keyword is said about the job itself.
 
 _ROLE = (
-    "role|roles|position|positions|job|opportunity|vaga|vagas|cargo|contract|employment|"
-    "engagement|assignment|contrato|contratacao|regime"
+    "role|position|job|opportunity|vaga|cargo|contract|employment|engagement|assignment|"
+    "contrato|contratacao"
 )
-_WORK_CONTEXT = _rx(
-    _ROLE + "|work|works|working|workplace|location|team|teams|fully|first|friendly|based|"
-    "hiring|candidates|option|eligible|policy|mode|modelo|modalidade|trabalho|office|days|"
-    "schedule|week|company|100"
+# What a sentence about the job is about: "this role is ...", "location: ...".
+_SUBJECT = r"(?:this|the|our)?\s?(?:role|position|job|opportunity|vaga|work|location|workplace)"
+_IS = r"(?:\s(?:is|will be|can be|e|sera))?[:\s]\s?(?:a\s|an\s|uma?\s)?"
+_FULLY = r"(?:fully|100%|completely|entirely|totally|totalmente|permanently)"
+_MODE_LABEL = (
+    r"(?:work mode|work model|working model|workplace type|work arrangement|"
+    r"modelo(?: de trabalho)?|regime(?: de trabalho)?|modalidade|formato(?: de trabalho)?)"
 )
-# Uses of the keyword that are about something else than where the work is done.
-_NOT_WORK_MODE = _rx(
-    "remote (sensing|sensor|sensors|control|controls|server|servers|procedure|access|desktop|"
-    "repository|repositories|repo|repos|device|devices|monitoring|call|calls|execution|"
-    "storage|data|site|sites|branch|branches|host|hosts|machine|machines)",
-    "hybrid (search|cloud|clouds|retrieval|app|apps|mobile|infrastructure|architecture|"
-    "architectures|system|systems|model|models|approach|approaches|engine|engines)",
-    "on site (gym|parking|cafeteria|cafe|chef|childcare|daycare|deployment|deployments|"
-    "installation|installations|support|visits|visit)",
+# A stated number of office days is a hybrid arrangement, whatever the other words say.
+_SOME_DAYS = re.compile(
+    r"(?<![a-z0-9])(?:[1-4]|one|two|three|four|um|dois|duas|tres|quatro|some|few|couple)"
+    r"(?:\sor\s[1-4])?\s(?:[a-z-]+\s)?(?:days?|dias?|x)(?![a-z0-9])"
+    r"|(?<![a-z0-9])(?:on|every|as|nas|aos)\s(?:mondays?|tuesdays?|wednesdays?|thursdays?|"
+    r"fridays?|segundas?|tercas?|quartas?|quintas?|sextas?)(?![a-z0-9])"
+    r"|(?<![a-z0-9])(?:occasional|occasionally|sometimes|may|can|option to|flexibility to)(?![a-z0-9])"
 )
+
+
+def _mode(words: str, nouns: str) -> re.Pattern[str]:
+    """Patterns in which one of `words` is the work mode of the job."""
+    w = rf"(?:{words})"
+    return re.compile(
+        rf"(?<![a-z0-9])(?:"
+        rf"{_FULLY}\s{w}"  # fully remote
+        rf"|{w}[\s-](?:{nouns})"  # remote role, hybrid schedule
+        rf"|{_SUBJECT}{_IS}(?:{_FULLY}\s)?{w}"  # this role is remote, location: hybrid
+        rf"|{_MODE_LABEL}{_IS}(?:{_FULLY}\s)?{w}"  # modelo: hibrido
+        rf"|(?:work|working|works|trabalho|trabalhar|atuacao)\s(?:{_FULLY}\s)?{w}"  # work remotely
+        rf")(?![a-z0-9])"
+    )
+
+
+_MODE_NOUNS = "role|position|job|opportunity|vaga|work|working|first|schedule|arrangement|policy"
 _WORK_MODE = {
-    # keyword pattern, self-sufficient pattern (states the mode without more context)
-    "remote": (
-        _rx("remote", "remotely", "remoto", "remota", "remotos"),
-        _rx(
-            "work from home",
-            "working from home",
-            "wfh",
-            "home office",
-            "teletrabalho",
-            "fully remote",
-            "remote first",
-            "100% remoto",
-            "100% remote",
-        ),
-    ),  # fmt: skip
-    "hybrid": (_rx("hybrid", "hibrido", "hibrida"), None),
-    "onsite": (
-        _rx("on site", "onsite", "in person"),
-        _rx("in office", "in the office", "presencial", "presenciais"),
+    "remote": _mode(
+        "remote|remotely|remoto|remota|remotamente|home office|work from home|wfh",
+        _MODE_NOUNS + "|within|from|in",
+    ),
+    "hybrid": _mode("hybrid|hibrido|hibrida", _MODE_NOUNS + "|work model|working model|with|in"),
+    "onsite": _mode(
+        "on[\\s-]?site|in[\\s-]person|in[\\s-]office|in the office|in our office|presencial|"
+        "presencialmente",
+        _MODE_NOUNS + "|in|em",
     ),
 }
+_MODE_WORDS = {
+    "remote": "remote|remoto|remota|home office",
+    "hybrid": "hybrid|hibrido|hibrida",
+    "onsite": "on[\\s-]?site|in[\\s-]person|presencial",
+}
+# A title states a mode when the word stands apart: "Engineer (Remote)", "Engineer - Hybrid".
+_SEGMENT = r"(?:^|[-–—(\[|·,/@]\s?){body}\s?(?:$|[-–—)\]|·,/])"
 
-_SENIORITY = {
-    "intern": "intern|internship|estagiario|estagiaria|estagio|trainee",
-    "junior": "junior|jr|entry level|new grad|new graduate",
-    "mid": "mid level|mid|pleno|plena|intermediate",
-    "senior": "senior|sr|senior level",
+_ADJECTIVE_LEVELS = {
+    "junior": "junior|jr|entry[\\s-]level",
+    "mid": "mid[\\s-]level|mid|pleno|plena|intermediate",
+    "senior": "senior|sr",
     "staff": "staff",
     "principal": "principal",
+}
+_NOUN_LEVELS = {
+    "intern": "intern|estagiario|estagiaria|trainee",
     "lead": "lead|tech lead|team lead|lider",
     "manager": "manager|gerente",
     "director": "director|diretor|diretora",
 }
-# How a description introduces the role it is hiring for. Up to two words may stand between
-# the introduction and the level ("as a hands-on senior engineer").
+# What a level can qualify in a description: one person's job, never a group ("leadership").
+_ROLE_NOUN = (
+    "engineer|developer|scientist|analyst|designer|architect|researcher|specialist|"
+    "consultant|programmer|sre|administrator|lead|manager|role|position|hire|"
+    "engenheiro|engenheira|desenvolvedor|desenvolvedora|cientista|analista|arquiteto|"
+    "arquiteta|pessoa|profissional"
+)
 _ROLE_INTRO = (
     r"(?:as (?:a|an|our)|hiring (?:a|an|our)|looking for (?:a|an|our)|seeking (?:a|an|our)|"
     r"searching for (?:a|an)|need (?:a|an)|this is (?:a|an)|role of|position of|"
     r"vaga (?:de|para)|buscamos (?:um|uma)?|procuramos (?:um|uma)?|contratando(?: um| uma)?|"
     r"seniority(?: level)?:?|level:?|nivel:?|senioridade:?)"
 )
-
-_EMPLOYMENT = {
-    # keyword pattern, self-sufficient pattern
-    "full_time": (
-        _rx("permanent", "efetivo", "efetiva"),
-        _rx("full time", "fulltime", "tempo integral", "clt"),
-    ),
-    "part_time": (None, _rx("part time", "parttime", "meio periodo")),
-    "contract": (
-        _rx("contract", "contractor"),
-        _rx(
-            "pj",
-            "freelance",
-            "freelancer",
-            "contract to hire",
-            r"\d+[\s-]+(?:month|months|week|weeks|year|years|meses)[\s-]+contract",
-            "fixed term contract",
-            "contract (?:" + _ROLE + "|basis|duration|length)",
-        ),
-    ),  # fmt: skip
-    "internship": (
-        _rx("intern"),
-        _rx("internship", "estagio", "summer intern", "intern (?:" + _ROLE + "|program)"),
-    ),
-    "temporary": (_rx("temporary", "temp", "temporario", "temporaria"), None),
-}
-_EMPLOYMENT_CONTEXT = _rx(
-    r"(?:this is (?:a|an)|is (?:a|an)|on (?:a|an)|as (?:a|an)|type:?|tipo:?|regime:?)"
-    r"(?: [a-z0-9-]+){0,2} (?:permanent|efetivo|efetiva|contract|contractor|intern|temporary|temp|"
-    r"temporario|temporaria)",
-    r"(?:permanent|efetivo|efetiva|temporary|temp|temporario|temporaria) (?:" + _ROLE + ")",
+# A word that may stand between the introduction and the level: "as a hands-on senior".
+# A preposition ends the introduction: "as a partner to senior leadership" introduces a
+# partner.
+_FREE = r"(?:(?!(?:to|of|with|for|and|in|on|at|by|from|de|da|do|para|com|e)\s)[a-z0-9-]+\s)"
+# Titles in which the keyword is not a level.
+_NOT_LEVEL = re.compile(
+    r"(?<![a-z0-9])(?:"
+    r"chief of staff|staff(?:ing)? (?:accountant|nurse|attorney|writer|augmentation)|"
+    r"(?:lead|leads) (?:generation|gen|qualification|nurturing|management|acquisition|scoring|"
+    r"times?|magnets?)|(?:sales|marketing|inbound|outbound|qualified) leads?|"
+    r"(?:intern|internship|trainee) (?:program|programme|programs|coordinator|recruiter|"
+    r"recruiting|recruitment|experience|supervisor|mentor)|"
+    r"principal (?:investigator|component|components)|senior (?:living|care|citizens?|housing)"
+    r")(?![a-z0-9])"
 )
+
+_EMPLOYMENT_WORDS = {
+    "full_time": "full[\\s-]?time|tempo integral|clt|permanent|efetivo|efetiva",
+    "part_time": "part[\\s-]?time|meio periodo",
+    "contract": "contract|contractor|pj|freelance|freelancer|contract[\\s-]to[\\s-]hire",
+    "internship": "internship|intern|estagio",
+    "temporary": "temporary|temp|temporario|temporaria",
+}
+# Uses of the keyword that are not a type of employment.
+_NOT_EMPLOYMENT = re.compile(
+    r"(?<![a-z0-9])(?:"
+    r"smart contracts?|contract (?:law|management|manager|managers|negotiation|negotiations|"
+    r"review|reviews|lifecycle|administrator|administration|specialist|analyst|drafting|testing|"
+    r"tests?)|(?:data|api|service|social|government|federal|vendor|supplier|customer|client|"
+    r"sales|legal|commercial|signed|sign|signing|negotiate|negotiating) contracts?|"
+    r"(?:intern|internship|trainee) (?:program|programme|programs|coordinator|recruiter|"
+    r"recruiting|recruitment|experience|supervisor|mentor)|"
+    r"full[\s-]?time (?:equivalent|equivalents)|part[\s-]?time (?:study|studies|students?)|"
+    r"temp (?:table|tables|file|files|directory|directories)|permanent (?:resident|residency|"
+    r"residents)"
+    r")(?![a-z0-9])"
+)
+_EMPLOYMENT_STATED = (
+    r"(?<![a-z0-9])(?:"
+    r"(?:this is|is|on|as|we offer|offering) (?:a |an )(?:\d+[\s-](?:month|months|week|weeks|"
+    r"year|years)[\s-])?{w}(?: (?:{role}|basis))?"
+    r"|{w} (?:{role}|basis)"
+    r"|(?:employment|contract|job) type:? {w}"
+    r"|(?:tipo|regime|contratacao|modelo de contratacao|vinculo)(?: de contratacao)?:? {w}"
+    r"|\d+[\s-](?:month|months|week|weeks|year|years|meses)[\s-]{w}"
+    r")(?![a-z0-9])"
+)
+# Words that state the type wherever they stand.
+_EMPLOYMENT_PLAIN = {
+    "full_time": _rx("full time", "fulltime", "tempo integral", "clt"),
+    "part_time": _rx("part time", "parttime", "meio periodo"),
+    "contract": _rx("pj", "freelance", "freelancer", "contract to hire"),
+    "internship": _rx("internship", "estagio"),
+}
+
+
+def _lone(found: Found, words: str, rest: str) -> bool:
+    """A whole line, or a whole title segment, that says nothing but the keyword."""
+    if found.where == "title":
+        return bool(re.search(_SEGMENT.format(body=rf"(?:{_FULLY}\s)?(?:{words})"), rest))
+    return found.standalone and bool(re.fullmatch(rf"\W*(?:{_FULLY}\s)?(?:{words})\W*", rest))
 
 
 def _states_work_mode(value: str, found: Found) -> bool:
-    keyword, sufficient = _WORK_MODE[value]
-    for sentence in _sentences(_NOT_WORK_MODE.sub(" ", _fold(found.quote))):
-        if sufficient and sufficient.search(sentence):
+    for sentence in _sentences(_fold(found.quote)):
+        if _lone(found, _MODE_WORDS[value], sentence):
             return True
-        match = keyword.search(sentence)
-        if not match:
+        if not _WORK_MODE[value].search(sentence):
             continue
-        rest = sentence[: match.start()] + " " + sentence[match.end() :]
-        if _WORK_CONTEXT.search(rest) or found.where == "title":
-            return True
-        if found.standalone and not re.search(r"[a-z0-9]", rest):
-            return True  # a line that says nothing but the mode
+        # "2 days per week in the office", "work from home on Fridays": some days, so not
+        # remote and not onsite. Hybrid is exactly that.
+        if value != "hybrid" and _SOME_DAYS.search(sentence):
+            continue
+        return True
     return False
 
 
 def _states_seniority(value: str, found: Found) -> bool:
-    words = _SENIORITY[value]
-    folded = _fold(found.quote)
+    folded = _NOT_LEVEL.sub(" ", _fold(found.quote))
+    adjective = value in _ADJECTIVE_LEVELS
+    level = rf"(?:{(_ADJECTIVE_LEVELS if adjective else _NOUN_LEVELS)[value]})"
     if found.where == "title":
-        return bool(_rx(words).search(folded))
-    level = rf"(?:{words.replace(' ', '[ -]+')})"
+        if adjective:
+            # "Senior Engineer", "Staff Software Engineer": the level qualifies what follows.
+            return bool(re.search(rf"(?<![a-z0-9]){level}[\s,.-]+[a-z]", folded))
+        return bool(re.search(rf"(?<![a-z0-9]){level}(?![a-z0-9])", folded))
+    # In a description, an adjective level needs the job it qualifies.
+    noun = rf"\s(?:[a-z0-9+#/-]+\s){{0,3}}(?:{_ROLE_NOUN})" if adjective else ""
     stated = re.compile(
-        rf"(?<![a-z0-9]){_ROLE_INTRO} (?:[a-z0-9-]+ ){{0,2}}{level}(?![a-z0-9])"
-        rf"|(?<![a-z0-9]){level}[ -]level (?:{_ROLE})(?![a-z0-9])"
+        rf"(?<![a-z0-9]){_ROLE_INTRO}\s{_FREE}{{0,2}}{level}{noun}(?![a-z0-9])"
+        rf"|(?<![a-z0-9]){level}[\s-]level\s(?:{_ROLE})(?![a-z0-9])"
     )
     return any(stated.search(s) for s in _sentences(folded))
 
 
 def _states_employment(value: str, found: Found) -> bool:
-    keyword, sufficient = _EMPLOYMENT[value]
-    folded = _fold(found.quote)
-    if sufficient and sufficient.search(folded):
+    folded = _NOT_EMPLOYMENT.sub(" ", _fold(found.quote))
+    words = _EMPLOYMENT_WORDS[value]
+    if found.where == "title":
+        # "Data Engineer (Contract)", "Contract - Data Engineer", "Software Engineer Intern".
+        if re.search(_SEGMENT.format(body=rf"(?:{words})"), folded):
+            return True
+        return value == "internship" and bool(
+            re.search(rf"(?<![a-z0-9])(?:{words})\s?(?:$|[-–—(\[|·,/])", folded)
+        )
+    plain = _EMPLOYMENT_PLAIN.get(value)
+    if plain and plain.search(folded):
         return True
-    if not keyword:
-        return False
-    for sentence in _sentences(folded):
-        match = keyword.search(sentence)
-        if not match:
-            continue
-        if found.where == "title":
-            return True
-        context = _EMPLOYMENT_CONTEXT.search(sentence)
-        if context and context.start() <= match.start() < context.end():
-            return True
-    return False
+    stated = re.compile(_EMPLOYMENT_STATED.format(w=rf"(?:{words})", role=_ROLE))
+    return any(stated.search(s) for s in _sentences(folded))
 
 
 _STATES = {
@@ -321,30 +377,33 @@ _STATES = {
 
 # ---- location --------------------------------------------------------------------------
 
-_LOCATION_CUE = _rx(
-    "location", "locations", "located", "based", "office", "offices", "headquartered", "hq",
-    "headquarters", "candidates in", "residents of", "residents in", "relocate", "relocation",
-    "work from", "remote in", "remote from", "remote within", "remote across", "anywhere in",
-    "open to", "timezone", "time zone", "onsite in", "on site in", "hybrid in", "sede",
-    "localizacao", "local de trabalho", "cidade", "baseado em", "baseada em", "escritorio",
-)  # fmt: skip
+# The cue must lead to the value: "based in Lisbon", not "based on Python" and not a cue
+# somewhere else in the sentence. Written for norm_name text: lower case, no punctuation.
+_LOCATION_CUE = (
+    "location|locations|located in|based in|based out of|office in|offices in|office|"
+    "headquartered in|hq in|headquarters in|candidates in|candidates from|candidates based in|"
+    "residents of|residents in|relocate to|relocation to|remote in|remote from|remote within|"
+    "anywhere in|onsite in|on site in|hybrid in|live in|living in|reside in|"
+    "sede em|localizacao|local de trabalho|cidade|baseado em|baseada em|escritorio em|"
+    "residentes em|residentes no|residentes na"
+)
 
 
 def _states_location(value: str, found: Found) -> bool:
     name = norm_name(value)
-    if not name or f" {name} " not in f" {norm_name(found.quote)} ":
+    quote = norm_name(found.quote)
+    if not name or f" {name} " not in f" {quote} ":
         return False
     # A short value is a code (US, UK, SP): it must be written exactly so, not found in "us".
     if len(value) <= 3 and not re.search(rf"(?<![^\W_]){re.escape(value)}(?![^\W_])", found.quote):
         return False
-    if found.where == "title":
-        # "Engineer - Berlin", "Engineer (Berlin)", "Engineer, Berlin"
-        folded = _fold(found.quote)
-        return bool(
-            re.search(rf"[-–—(|·,@/]\s*{re.escape(_fold(value))}", folded)
-            or _LOCATION_CUE.search(folded)
-        )
-    return bool(_LOCATION_CUE.search(_fold(found.quote)))
+    # "Engineer - Berlin", "Engineer (Berlin)", "Engineer, Berlin"
+    delimited = rf"[-–—(|·,@/]\s*{re.escape(_fold(value))}"
+    if found.where == "title" and re.search(delimited, _fold(found.quote)):
+        return True
+    # Up to three words may stand between the cue and the place: "office in the city of".
+    led = rf"(?<![a-z0-9])(?:{_LOCATION_CUE})(?: [a-z0-9]+){{0,3}} {re.escape(name)}(?![a-z0-9])"
+    return bool(re.search(led, quote))
 
 
 # ---- salary ----------------------------------------------------------------------------
@@ -414,18 +473,32 @@ _AMOUNT = re.compile(
     r"(?:\s?(?P<after>[A-Z]{3}|€)(?![A-Za-z0-9]))?"
 )
 _RANGE = re.compile(r"\s?(?:-|–|—|to|a|até|ate|and|e)\s?", re.I)
+# Pay wording. A period alone is not on this list: "costs $2M per year" has one.
 _PAY_CUE = _rx(
-    "salary", "salaries", "compensation", "pay", "pays", "paid", "paying", "base", "wage",
-    "wages", "remuneration", "rate", "ote", "stipend", "earn", "earns", "salario",
-    "remuneracao", "faixa salarial", "bolsa", "annually", "annual", "yearly", "monthly",
-    "hourly", "mensal", "mensais", "anual", "anuais", "clt", "pj",
-    "(?:per|a|por|ao|each) (?:year|month|week|day|hour|annum|ano|mes|semana|dia|hora)",
+    "salary", "salaries", "compensation", "base salary", "base pay", "pay range", "pay band",
+    "pay scale", "pay rate", "rate of pay", "annual pay", "total pay", "pay is", "pay of",
+    "pays", "paying", "wage", "wages", "remuneration", "ote", "on target earnings",
+    "hourly rate", "day rate", "daily rate", "salario", "salarios", "remuneracao",
+    "faixa salarial", "bolsa",
 )  # fmt: skip
-_PAY_SLASH = re.compile(r"/\s?(?:yr|year|mo|month|wk|week|day|hr|hour|h|ano|mes|hora|dia)\b")
+# A period attached to the amount also makes it pay: "R$ 18.000/mês", "$150,000 per year".
+_PAY_PERIOD = re.compile(
+    r"\s?(?:(?:/\s?|per\s|a\s|an\s|por\s|ao\s|each\s)"
+    r"(?:year|yr|annum|month|mo|week|wk|day|hour|hr|h|ano|mes|semana|dia|hora)"
+    r"|annually|yearly|monthly|weekly|hourly|mensal|mensais|anual|anuais)(?![a-z0-9])"
+)
+# Money a posting mentions that is not what the job pays.
 _NOT_PAY = _rx(
     "funding", "funded", "raised", "raise", "raising", "series [a-h]", "seed", "valuation",
-    "valued", "revenue", "arr", "customers", "users", "clients", "employees", "headcount",
-    "investors", "investment", "years of experience", "anos de experiencia", "budget",
+    "valued", "worth", "market cap", "revenue", "arr", "burn", "runway", "budget", "cost",
+    "costs", "spend", "spending", "expenses", "savings", "customers", "users", "clients",
+    "employees", "headcount", "investors", "investment", "years of experience",
+    "anos de experiencia", "bonus", "bonuses", "bonificacao", "premiacao", "plr", "stipend",
+    "stipends", "allowance", "allowances", "benefit", "benefits", "beneficio", "beneficios",
+    "perk", "perks", "equity", "stock", "rsu", "rsus", "options", "signing", "sign on",
+    "relocation", "reimbursement", "reimburse", "reimbursed", "grant", "grants", "learning",
+    "education", "training", "wellness", "home office", "equipment", "referral", "reward",
+    "rewards", "prize", "auxilio", "vale", "ajuda de custo", "401k",
 )  # fmt: skip
 _PERIOD = {
     "year": _rx("year", "yearly", "annual", "annually", "annum", "yr", "ano", "anual", "anuais"),
@@ -486,7 +559,7 @@ def _money_groups(quote: str) -> list[dict] | None:
             continue  # plain numbers: years of experience, a 401k, a headcount
         if len(group) > 2 or any(a["value"] is None for a in group):
             return None
-        out.append({"values": [a["value"] for a in group], "marks": marks})
+        out.append({"values": [a["value"] for a in group], "marks": marks, "end": group[-1]["end"]})
     return out
 
 
@@ -527,7 +600,8 @@ def _check_salary(item: dict, found: Found) -> dict | str:
     explicit = [m for m in marks if m != {"USD"} or "$" not in quote]
     if any(currency not in m for m in (explicit or marks)):
         return "salary_currency_mismatch"
-    if not (_PAY_CUE.search(folded) or _PAY_SLASH.search(folded)) or _NOT_PAY.search(folded):
+    attached = _PAY_PERIOD.match(_fold(quote[groups[0]["end"] :]))
+    if not (_PAY_CUE.search(folded) or attached) or _NOT_PAY.search(folded):
         return "salary_not_pay"
 
     def same(a: float | None, b: float) -> bool:
