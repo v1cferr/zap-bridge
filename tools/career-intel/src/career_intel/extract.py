@@ -119,28 +119,86 @@ class Source:
         """The nearest line above that reads as a section header, folded; '' if none."""
         for i in range(self.line_at(offset) - 1, -1, -1):
             line = self.lines[i]
-            if len(line) <= 80 and not re.match(r"[-*•·]\s", line) and line[-1] not in ".!?;,":
+            if len(line) <= 80 and not _BULLET.match(line) and line[-1] not in ".!?;,":
                 return _fold(line)
         return ""
 
-    def around(self, found: Found) -> tuple[str, int]:
+    def standalone(self, where: str, needle: str, start: int) -> bool:
+        """Whether needle, found at start, is the whole title or a whole line."""
+        if where == "title":
+            return needle == self.title
+        return needle == _BULLET.sub("", self.lines[self.line_at(start)], count=1)
+
+    def occurrences(self, found: Found) -> list[Found]:
+        """Every whole-word place the quote stands at, in the text it was found in."""
+        text = self.title if found.where == "title" else self.text
+        out, at, size = [], text.find(found.quote), len(found.quote)
+        while at >= 0:
+            if _aligned(text, at, at + size):
+                alone = self.standalone(found.where, found.quote, at)
+                out.append(Found(found.quote, at, at + size, found.where, alone))
+            at = text.find(found.quote, at + 1)
+        return out
+
+    def _wraps(self, k: int) -> bool:
+        """Whether line k reads as the rest of the sentence line k - 1 began (a hard wrap)."""
+        above, line = self.lines[k - 1], self.lines[k]
+        return above[-1] not in ".!?:;" and not _BULLET.match(line) and not line[0].isupper()
+
+    def around(self, found: Found) -> Context:
         """The folded title or lines a quote stands in, and where the quote starts in them.
 
-        A line break stays a line break: two lines are two statements.
+        A line break stays a line break, two lines being two statements, unless the sentence
+        was wrapped. A list item also gets the line that introduces its list.
         """
+        header = ""
         if found.where == "title":
             text, first = self.title, 0
         else:
             i, j = self.line_at(found.start), self.line_at(found.end - 1)
-            first = self.starts[i]
-            chars = list(self.text[first : self.starts[j] + len(self.lines[j])])
-            for k in range(i + 1, j + 1):
-                chars[self.starts[k] - 1 - first] = "\n"
+            if _BULLET.match(self.lines[i]):
+                above = [line for line in self.lines[:i] if not _BULLET.match(line)]
+                header = _fold(above[-1].translate(_APOSTROPHES)) if above else ""
+            low, high = i, j
+            while low > 0 and i - low < _WRAPPED_LINES and self._wraps(low):
+                low -= 1
+            while (
+                high + 1 < len(self.lines) and high - j < _WRAPPED_LINES and self._wraps(high + 1)
+            ):
+                high += 1
+            first = self.starts[low]
+            chars = list(self.text[first : self.starts[high] + len(self.lines[high])])
+            for k in range(low + 1, high + 1):
+                if not self._wraps(k):
+                    chars[self.starts[k] - 1 - first] = "\n"
             text = "".join(chars)
-        before = _fold(text[: found.start - first])
-        return before + _fold(text[found.start - first : found.end - first]) + _fold(
-            text[found.end - first :]
-        ), len(before)
+        # Folded in three parts, so the quote keeps the length it has when folded alone.
+        text = text.translate(_APOSTROPHES)
+        start, end = found.start - first, found.end - first
+        before = _fold(text[:start])
+        return Context(before + _fold(text[start:end]) + _fold(text[end:]), len(before), header)
+
+
+_BULLET = re.compile(r"[-*•·]\s+")
+_WRAPPED_LINES = 3  # how far a wrapped sentence is followed, each way
+# What stands for an apostrophe in pasted text; "´" is the key a pt-BR keyboard has.
+_APOSTROPHES = dict.fromkeys(map(ord, "’‘`´ʼ′"), "'")
+
+
+class Context:
+    """The part of the posting a quote is read in, folded."""
+
+    def __init__(self, text: str, base: int, header: str) -> None:
+        self.text = text
+        self.base = base  # where the quote starts in text
+        self.header = _for_negation(header)  # the line that introduces the quote's list item
+        self.clean = _for_negation(text)
+
+    def sentence(self, at: int) -> tuple[int, int]:
+        """The bounds of the sentence around text[at]."""
+        ends = [m.end() for m in _SENTENCE_END.finditer(self.clean, 0, at)]
+        stop = _SENTENCE_END.search(self.clean, at)
+        return (ends[-1] if ends else 0), (stop.start() if stop else len(self.clean))
 
 
 class Found:
@@ -195,11 +253,7 @@ def find_quote(source: Source, quote: Any, *, title: bool) -> Found | str:
             if at == "quote_cuts_a_word":
                 reason = at
             continue
-        if where == "title":
-            standalone = needle == text
-        else:
-            line = source.lines[source.line_at(at[0])]
-            standalone = needle == re.sub(r"^[-*•·]\s+", "", line)
+        standalone = source.standalone(where, needle, at[0])
         if len(needle) < MIN_QUOTE and not standalone:
             reason = "quote_too_short"
             continue
@@ -211,26 +265,31 @@ def find_quote(source: Source, quote: Any, *, title: bool) -> Found | str:
 #
 # NegEx (Chapman et al., 2001) in small: a fixed list of cues, each negating what follows it
 # within a few words of the same clause, a list of expressions that look like a cue and are
-# not one, and a list of what ends a clause. It is read on the sentence of the posting, not
-# on the quote, so a quote cannot leave the cue out. An error on the careful side refuses a
-# value the posting does state, which every reader reports as "not published".
+# not one, and a list of what ends a clause. It is read on the sentence of the posting, at
+# every place the quote stands, so a quote cannot leave the cue out. An error on the careful
+# side refuses a value the posting does state, which every reader reports as "not published".
 
 _NEGATION_WINDOW = 6  # words that may stand between a cue and what it negates
-_WORD = r"[a-z0-9]+(?:['’][a-z]+)?"
+_WORD = r"[a-z0-9]+(?:'[a-z]+)?"
 _NOT = (
-    r"not|[a-z]+n['’]t|cannot|isnt|arent|wasnt|dont|doesnt|didnt|wont|cant|never|no longer|"
+    r"not|[a-z]+n't|cannot|isnt|arent|wasnt|dont|doesnt|didnt|wont|cant|never|no longer|"
     r"nao|nunca|jamais"
 )
 _NEGATION = re.compile(
     rf"(?<![a-z0-9])(?:{_NOT}|no|non|without|neither|nor|rather than|instead of|unable to|"
-    r"sem|nem|nenhuma?|tampouco|em vez de|ao inves de)(?![a-z0-9'’])"
+    r"sem|nem|nenhuma?|tampouco|em vez de|ao inves de)(?![a-z0-9'])"
 )
-# Said after the value: "remote work is not offered", "home office não está disponível".
+# Said after the value: "remote work is not offered", "remote work: not available",
+# "candidates in Brazil are not eligible", "home office não está disponível", and the
+# answer to a label or a question: "Remote role: No", "Is this a remote role? No."
 _NEGATION_AFTER = re.compile(
-    rf"(?:\s{_WORD}){{0,3}}\s(?:(?:{_NOT})\s(?:[a-z]+\s){{0,2}}(?:offered|available(?!\s(?:to|"
-    r"in|for|outside|only))|possible|allowed|permitted|supported|provided|an option|guaranteed|"
-    r"accepted|considered|oferecid[oa]|disponivel|possivel|permitid[oa]|uma opcao|aceit[oa]|"
-    r"previst[oa])|unavailable|indisponivel)(?![a-z0-9])"
+    rf"(?:\s(?!(?:and|but|e|mas)\s){_WORD}){{0,3}}(?:\s?[:?]|\s[-–—])?\s"
+    rf"(?:(?:{_NOT})\s(?:[a-z]+\s){{0,2}}(?:offered|available(?!\s(?:to|in|for|outside|only))|"
+    r"possible|allowed|permitted|supported|provided|an option|on offer|guaranteed|accepted|"
+    r"considered|eligible|something we (?:can )?offer|oferecid[oa]s?|disponivel|possivel|"
+    r"permitid[oa]s?|uma opcao|aceit[oa]s?|previst[oa]s?|elegive(?:l|is))(?![a-z0-9])"
+    r"|(?:unavailable|indisponivel)(?![a-z0-9])"
+    r"|(?:no|nao|not|none)(?![a-z0-9'])\s*(?:[.!;]|\n|$))"
 )
 _NOT_NEGATION = re.compile(
     r"(?<![a-z0-9])(?:not only|not just|not limited to|not to mention|if not|why not|"
@@ -238,43 +297,90 @@ _NOT_NEGATION = re.compile(
     r"no problem|no[\s-]code|no[\s-]brainer|non[\s-]negotiable|non[\s-]profit|nao so|"
     r"nao apenas|nao somente|sem duvida|sem fins lucrativos)(?![a-z0-9])"
 )
+# A full stop that ends no sentence: "U.S. remote role", "e.g. remote", "Sr. Engineer".
+_ABBREVIATION = re.compile(
+    r"(?<![a-z0-9])(?:(?:[a-z]\.){2,}|(?:sr|jr|vs|etc|inc|ltd|dr|mr|mrs|ms|approx)\.)"
+)
 _CLAUSE_END = re.compile(
     r"[.!?]\s|[\n;:()\[\]|•·]|\s[-–—]\s|(?<![a-z0-9])(?:but|however|though|although|whereas|"
     r"while|because|since|mas|porem|contudo|entretanto|todavia|pois|porque)(?![a-z0-9])"
 )
+_BRACKETED = re.compile(r"\([^()\n]*\)|\[[^\[\]\n]*\]")
 _SENTENCE_END = re.compile(r"[.!?]\s|\n")
 _LIST = re.compile(r"(?<![a-z0-9])(?:or|nor|ou|nem)(?![a-z0-9])")
-# "no" is also Portuguese for "in the" ("no modelo híbrido", "residentes no Brasil"); in a
-# sentence with one of these words it is that, and Portuguese negates with "não" and "sem".
-_PORTUGUESE = re.compile(
-    r"(?<![a-z0-9])(?:de|da|das|dos|em|na|nas|uma?|que|aos?|para|ou|trabalho|vaga|modelo|regime|"
-    r"formato|escritorio|voce|noss[oa]|sera|sao|nao|somos|temos|brasil|residentes|atuacao|sede|"
-    r"presencial|remot[oa]|hibrid[oa])(?![a-z0-9])"
+# "No visa sponsorship is available for this remote role": what "no" denies ends at the verb.
+_COPULA = re.compile(r"(?<![a-z0-9])(?:is|are|was|were)(?![a-z0-9])")
+# "no" is also Portuguese for "in the". It is that after one of these words ("residentes no
+# Rio") or before one of those ("no modelo híbrido"), never on the strength of a Portuguese
+# word elsewhere in the sentence: "No remote work in Rio de Janeiro" is English.
+_BEFORE_PORTUGUESE_NO = re.compile(
+    r"(?<![a-z0-9])(?:residentes|trabalh(?:o|ar)|atua(?:cao|r)|presencial(?:mente)?|remot[oa]|"
+    r"remotamente|hibrid[oa]|sede|escritorio|vaga|basead[oa]s?|localizad[oa]s?|situad[oa]s?|"
+    r"fica|esta|estar|ou|e)\s$"
+)
+_AFTER_PORTUGUESE_NO = re.compile(
+    r"\s(?:modelo|regime|formato|brasil|escritorio|noss[oa]|momento|dia|caso|centro|exterior|"
+    r"pais|estado|mercado|setor|mundo|maximo|minimo|ambito|periodo|horario)(?![a-z0-9])"
+)
+# "sem" is also search engine marketing: "an SEM specialist", "SEO/SEM".
+_BEFORE_ENGLISH_SEM = re.compile(r"(?:(?<![a-z0-9])(?:an?|the|of|in|and|or|seo|ppc|paid)\s|/)$")
+_AFTER_ENGLISH_SEM = re.compile(
+    r"(?:\s(?:specialist|manager|analyst|campaigns?|marketing|strategy|and|or)(?![a-z0-9])|/)"
 )
 
 
-def _negated(context: str, start: int, end: int) -> bool:
-    """Whether a negation cue of the same clause scopes context[start:end]."""
-    text = _blank(_NOT_NEGATION, context)
+def _for_negation(folded: str) -> str:
+    """Folded text with what only looks like a cue or a sentence end spaced out."""
+    text = _blank(_NOT_NEGATION, folded)
+    return _ABBREVIATION.sub(lambda m: m.group().replace(".", " "), text)
+
+
+def _is_cue(text: str, cue: re.Match[str]) -> bool:
+    word = cue.group()
+    if word == "no":
+        return not (
+            _BEFORE_PORTUGUESE_NO.search(text, 0, cue.start())
+            or _AFTER_PORTUGUESE_NO.match(text, cue.end())
+        )
+    if word == "sem":
+        return not (
+            _BEFORE_ENGLISH_SEM.search(text, 0, cue.start())
+            or _AFTER_ENGLISH_SEM.match(text, cue.end())
+        )
+    return True
+
+
+def _scopes(text: str, cue: re.Match[str], start: int, end: int) -> bool:
+    """Whether the cue negates text[start:end], which begins after it or holds it."""
+    if not _is_cue(text, cue):
+        return False
+    # Brackets end the clause only when the cue or the value is inside them alone.
+    between = _BRACKETED.sub(" ", text[cue.end() : max(cue.end(), start)])
+    words = len(re.findall(_WORD, between))
+    if _CLAUSE_END.search(between) or words > _NEGATION_WINDOW:
+        return False
+    # "non-exempt full-time position": a prefix negates the word it is attached to.
+    if cue.group() == "non" and words:
+        return False
+    if cue.group() in ("no", "without") and _COPULA.search(between):
+        return False
+    # A comma ends the clause ("no visa sponsorship, remote role") unless it separates
+    # the items of a list ("no remote, hybrid or flexible work").
+    comma = between.find(",")
+    return comma < 0 or bool(_LIST.search(between[comma:] + text[end : end + 12]))
+
+
+def _negated(context: Context, start: int, end: int) -> bool:
+    """Whether a negation cue scopes the part of the quote from start to end."""
+    text, start, end = context.clean, context.base + start, context.base + end
     if _NEGATION_AFTER.match(text, end):
         return True
-    ends = [m.end() for m in _SENTENCE_END.finditer(text, 0, start)]
-    first = ends[-1] if ends else 0
-    stop = _SENTENCE_END.search(text, end)
-    portuguese = bool(_PORTUGUESE.search(text[first : stop.start() if stop else len(text)]))
-    for cue in _NEGATION.finditer(text, first, end):
-        if cue.group() == "no" and portuguese:
-            continue
-        between = text[cue.end() : max(cue.end(), start)]
-        if _CLAUSE_END.search(between) or len(re.findall(_WORD, between)) > _NEGATION_WINDOW:
-            continue
-        # A comma ends the clause ("no visa sponsorship, remote role") unless it separates
-        # the items of a list ("no remote, hybrid or flexible work").
-        comma = between.find(",")
-        if comma >= 0 and not _LIST.search(between[comma:] + text[end : end + 12]):
-            continue
+    first, _ = context.sentence(start)
+    if any(_scopes(text, cue, start, end) for cue in _NEGATION.finditer(text, first, end)):
         return True
-    return False
+    # "We do not offer:" above a list negates its items.
+    header = context.header.rstrip(" :")
+    return any(_scopes(header, cue, len(header), len(header)) for cue in _NEGATION.finditer(header))
 
 
 # ---- enums -----------------------------------------------------------------------------
@@ -384,7 +490,7 @@ _NOT_LEVEL = re.compile(
 # the Engineering Manager", "Assistente da Diretora".
 _ALL_LEVELS = "|".join((_ADJECTIVE_LEVELS | _NOUN_LEVELS).values())
 _NOT_OWN_LEVEL = re.compile(
-    r"(?<![a-z0-9])(?:(?:to|for|under|with)\s(?:the|a|an|our|your)"
+    r"(?<![a-z0-9])(?:(?:to|under)\s(?:the|a|an|our|your)"
     r"|(?:assistant|aide|secretary|advisor|adviser|reports?|reporting|support|supporting|"
     r"assistente|secretari[oa]|assessor[a]?|reporta|reportando)\s(?:to|for|ao?|para|d[oa]s?))\s"
     rf"(?:[a-z0-9-]+\s){{0,3}}?(?:{_ALL_LEVELS})(?![a-z0-9])"
@@ -461,9 +567,9 @@ def _states_work_mode(value: str, found: Found, source: Source) -> list[Span]:
 def _states_seniority(value: str, found: Found, source: Source) -> list[Span]:
     # Read in the title or the lines of the posting: "Senior Director" quoted out of
     # "Assistant to the Senior Director" is still the director's level.
-    context, base = source.around(found)
-    context = _blank(_NOT_OWN_LEVEL, _blank(_NOT_LEVEL, context))
-    folded = context[base : base + len(_fold(found.quote))].replace("\n", " ")
+    context = source.around(found)
+    text = _blank(_NOT_OWN_LEVEL, _blank(_NOT_LEVEL, context.text))
+    folded = text[context.base : context.base + len(_fold(found.quote))].replace("\n", " ")
     adjective = value in _ADJECTIVE_LEVELS
     level = rf"(?:{(_ADJECTIVE_LEVELS if adjective else _NOUN_LEVELS)[value]})"
     if found.where == "title":
@@ -508,11 +614,19 @@ _KEYWORDS = {
 
 
 def _check_enum(name: str, value: str, found: Found, source: Source) -> str | None:
-    """A reason code, or None when the quote states the value and the posting does not negate it."""
-    context, base = source.around(found)
+    """A reason code, or None when the quote states the value and the posting does not negate it.
+
+    Every place the quote stands at must pass: a short quote is not read where it suits.
+    """
+    reasons = (_check_enum_at(name, value, each, source) for each in source.occurrences(found))
+    return next((reason for reason in reasons if reason), None)
+
+
+def _check_enum_at(name: str, value: str, found: Found, source: Source) -> str | None:
+    context = source.around(found)
 
     def live(spans: list[Span]) -> bool:
-        return any(not _negated(context, base + a, base + b) for a, b in spans)
+        return any(not _negated(context, a, b) for a, b in spans)
 
     stated = _STATES[name](value, found, source)
     if live(stated):
@@ -541,10 +655,11 @@ def _check_location(value: str, found: Found, source: Source) -> str | None:
     if not _states_location(value, found):
         return "location_not_stated"
     # "No relocation to Lisbon", "we do not have an office in Berlin".
-    context, base = source.around(found)
     places = _spans(rf"(?<![a-z0-9]){re.escape(_fold(value))}(?![a-z0-9])", _fold(found.quote))
-    if places and all(_negated(context, base + a, base + b) for a, b in places):
-        return "value_negated"
+    for each in source.occurrences(found):
+        context = source.around(each)
+        if places and all(_negated(context, a, b) for a, b in places):
+            return "value_negated"
     return None
 
 
@@ -660,22 +775,52 @@ _NOT_PAY = _rx(
     "rewards", "prize", "auxilio", "vale", "ajuda de custo", "401k",
 )  # fmt: skip
 # Pay the posting reports that is not the pay of the role: "the CEO earns $500,000",
-# "our founders' salary is $1 per year". Read on the sentence of the posting, like negation.
+# "our founders' salary is $1 per year", "our interns earn $20 per hour". Read on the
+# sentence of the posting, like negation. A posting for that very job is not someone else:
+# the title is checked for the word.
 _SOMEONE_ELSE = (
     r"(?:ceo|cto|cfo|coo|cio|cmo|cpo|chief [a-z]+ officer|co[\s-]?founders?|founders?|president|"
     r"chairman|chairwoman|board members?|executives?|vp|vice president|boss|predecessor|"
     r"competitors?|colleagues|peers|teammates|(?:your|our|hiring) (?:manager|director|lead|"
     r"supervisor)|fundador(?:es|a|as)?|socios?|presidente|diretoria)"
 )
-_PAY_WORD = (
-    r"(?:earn(?:s|ed)?|ma(?:kes?|de)|paid|gets?|receive[sd]?|takes? home|salary|salaries|pay|"
-    r"compensation|remuneration|package|earnings|ganha[m]?|recebe[m]?|salario|remuneracao)"
+_PAY_NOUN = (
+    r"(?:salary|salaries|pay|compensation|remuneration|package|earnings|salario|remuneracao)"
 )
-_PAY_OF_SOMEONE_ELSE = re.compile(
-    rf"(?<![a-z0-9]){_SOMEONE_ELSE}(?:['’]s?)?\s(?:[a-z]+\s){{0,3}}{_PAY_WORD}(?![a-z0-9])"
-    rf"|(?<![a-z0-9]){_PAY_WORD}\s(?:of|for|to|do|da|dos|das|de)\s"
-    rf"(?:(?:the|our|a|an|o|os|as|noss[oa]s?)\s)?{_SOMEONE_ELSE}(?![a-z0-9])"
+_PAY_VERB = (
+    r"(?:earn(?:s|ed)?|ma(?:kes?|de)|(?:is|are|was|were|gets?) paid|receive[sd]?|takes? home|"
+    r"ganha[m]?|recebe[m]?)"
 )
+# What may stand between the person and the verb: a name, an aside, "of the company
+# currently". A new subject may not: "reporting to the CEO, you will earn".
+_ASIDE = (
+    r"(?:(?!(?<![a-z0-9])(?:you|your|we|this|voce|sua|seu)(?![a-z0-9]))[^.!?\n;:]){0,60}?"
+    r"(?<![a-z0-9])"
+)
+_PAY_OF_SOMEONE_ELSE = [
+    re.compile(pattern)
+    for pattern in (
+        rf"(?<![a-z0-9])(?P<who>{_SOMEONE_ELSE})(?:'s?)?(?![a-z0-9]){_ASIDE}{_PAY_VERB}(?![a-z0-9])",
+        rf"(?<![a-z0-9])(?P<who>{_SOMEONE_ELSE})(?:'s?)?\s(?:[a-z]+\s){{0,3}}{_PAY_NOUN}(?![a-z0-9])",
+        rf"(?<![a-z0-9])(?:{_PAY_NOUN}|{_PAY_VERB})\s(?:of|for|to|do|da|dos|das|de)\s"
+        rf"(?:(?:the|our|a|an|o|os|as|noss[oa]s?)\s)?(?P<who>{_SOMEONE_ELSE})(?![a-z0-9])",
+        # Any group of people: "our interns earn", "os estagiários recebem".
+        r"(?<![a-z0-9])(?:our|the|their|other|most|some|noss[oa]s|os|as)\s(?P<who>[a-z]+s)\s"
+        r"(?:[a-z]+\s){0,2}(?:earn|make|are paid|get paid|receive|take home|ganham|recebem)"
+        r"(?![a-z0-9])",
+    )
+]
+
+
+def _pay_of_someone_else(sentence: str, title: str) -> bool:
+    for pattern in _PAY_OF_SOMEONE_ELSE:
+        for m in pattern.finditer(sentence):
+            who = m.group("who").split()[-1].removesuffix("s")
+            if not re.search(rf"(?<![a-z0-9]){re.escape(who)}", title):
+                return True
+    return False
+
+
 _PERIOD = {
     "year": _rx("year", "yearly", "annual", "annually", "annum", "yr", "ano", "anual", "anuais"),
     "month": _rx("month", "monthly", "mo", "mes", "mensal", "mensais"),
@@ -786,14 +931,16 @@ def _check_salary(item: dict, found: Found, source: Source) -> dict | str:
     attached = _PAY_PERIOD.match(_fold(quote[groups[0]["end"] :]))
     if not (_PAY_CUE.search(folded) or attached) or _NOT_PAY.search(folded):
         return "salary_not_pay"
-    # The sentence of the posting around the amount, so a narrower quote changes nothing.
-    context, base = source.around(found)
-    at = base + len(_fold(quote[: groups[0]["start"]]))
-    ends = [m.end() for m in _SENTENCE_END.finditer(context, 0, at)]
-    stop = _SENTENCE_END.search(context, at + 1)
-    sentence = context[ends[-1] if ends else 0 : stop.start() if stop else len(context)]
-    if _PAY_OF_SOMEONE_ELSE.search(sentence):
-        return "salary_of_someone_else"
+    # The sentence of the posting around the amount, at every place the quote stands, so a
+    # narrower quote changes nothing.
+    start, end = (len(_fold(quote[: groups[0][key]])) for key in ("start", "end"))
+    for each in source.occurrences(found):
+        context = source.around(each)
+        if _negated(context, start, end):
+            return "value_negated"
+        first, last = context.sentence(context.base + start)
+        if _pay_of_someone_else(context.clean[first:last], _fold(source.title)):
+            return "salary_of_someone_else"
 
     def same(a: float | None, b: float) -> bool:
         return a is not None and abs(a - b) < 0.005
