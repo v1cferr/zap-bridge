@@ -127,7 +127,9 @@ class Source:
         """Whether needle, found at start, is the whole title or a whole line."""
         if where == "title":
             return needle == self.title
-        return needle == _BULLET.sub("", self.lines[self.line_at(start)], count=1)
+        line = self.lines[self.line_at(start)]
+        bullet = _BULLET.match(line)
+        return needle == (line[bullet.end() :] if bullet else line)
 
     def occurrences(self, found: Found) -> list[Found]:
         """Every whole-word place the quote stands at, in the text it was found in."""
@@ -145,6 +147,19 @@ class Source:
         above, line = self.lines[k - 1], self.lines[k]
         return above[-1] not in ".!?:;" and not _BULLET.match(line) and not line[0].isupper()
 
+    def _list_header(self, i: int) -> str:
+        """The line that introduces the list line i is an item of, folded; '' if none."""
+        if i and self.lines[i - 1][-1] == ":":
+            k = i - 1
+        elif _BULLET.match(self.lines[i]):
+            # Up past the other items and the wrapped rest of an item.
+            k = i - 1
+            while k >= 0 and (_BULLET.match(self.lines[k]) or (k and self._wraps(k))):
+                k -= 1
+        else:
+            return ""
+        return _fold(self.lines[k].translate(_APOSTROPHES)) if k >= 0 else ""
+
     def around(self, found: Found) -> Context:
         """The folded title or lines a quote stands in, and where the quote starts in them.
 
@@ -156,15 +171,16 @@ class Source:
             text, first = self.title, 0
         else:
             i, j = self.line_at(found.start), self.line_at(found.end - 1)
-            if _BULLET.match(self.lines[i]):
-                above = [line for line in self.lines[:i] if not _BULLET.match(line)]
-                header = _fold(above[-1].translate(_APOSTROPHES)) if above else ""
+            header = self._list_header(i)
             low, high = i, j
             while low > 0 and i - low < _WRAPPED_LINES and self._wraps(low):
                 low -= 1
             while (
                 high + 1 < len(self.lines) and high - j < _WRAPPED_LINES and self._wraps(high + 1)
             ):
+                high += 1
+            # "Remote role:" with the answer on the next line.
+            if high == j and j + 1 < len(self.lines) and self.lines[j][-1] in ":?":
                 high += 1
             first = self.starts[low]
             chars = list(self.text[first : self.starts[high] + len(self.lines[high])])
@@ -179,7 +195,7 @@ class Source:
         return Context(before + _fold(text[start:end]) + _fold(text[end:]), len(before), header)
 
 
-_BULLET = re.compile(r"[-*•·]\s+")
+_BULLET = re.compile(r"(?:[-–—*+•·◦▪‣✓]|\d+[.)])\s+")
 _WRAPPED_LINES = 3  # how far a wrapped sentence is followed, each way
 # What stands for an apostrophe in pasted text; "´" is the key a pt-BR keyboard has.
 _APOSTROPHES = dict.fromkeys(map(ord, "’‘`´ʼ′"), "'")
@@ -293,7 +309,8 @@ _NEGATION_AFTER = re.compile(
 )
 _NOT_NEGATION = re.compile(
     r"(?<![a-z0-9])(?:not only|not just|not limited to|not to mention|if not|why not|"
-    r"whether or not|no later than|no more than|no less than|no fewer than|no matter|no doubt|"
+    r"whether or not|no later than|no more than|no less than|no fewer than|not less than|not below|"
+    r"no lower than|nao menos (?:que|de)|nao inferior a|no matter|no doubt|"
     r"no problem|no[\s-]code|no[\s-]brainer|non[\s-]negotiable|non[\s-]profit|nao so|"
     r"nao apenas|nao somente|sem duvida|sem fins lucrativos)(?![a-z0-9])"
 )
@@ -308,11 +325,22 @@ _CLAUSE_END = re.compile(
 _BRACKETED = re.compile(r"\([^()\n]*\)|\[[^\[\]\n]*\]")
 _SENTENCE_END = re.compile(r"[.!?]\s|\n")
 _LIST = re.compile(r"(?<![a-z0-9])(?:or|nor|ou|nem)(?![a-z0-9])")
-# "No visa sponsorship is available for this remote role": what "no" denies ends at the verb.
-_COPULA = re.compile(r"(?<![a-z0-9])(?:is|are|was|were)(?![a-z0-9])")
-# "no" is also Portuguese for "in the". It is that after one of these words ("residentes no
-# Rio") or before one of those ("no modelo híbrido"), never on the strength of a Portuguese
-# word elsewhere in the sentence: "No remote work in Rio de Janeiro" is English.
+# "No visa sponsorship is available for this remote role": a thing that is not there for
+# the role. Any other verb keeps the scope: "no employee is permitted to work remotely".
+_NOT_THERE_FOR = re.compile(
+    r"(?<![a-z0-9])(?:is|are)\s(?:available|required|needed|necessary|offered|provided)\s"
+    r"(?:for|to|in|with)(?![a-z0-9])"
+)
+# "no" is also Portuguese for "in the", and Portuguese negates with "não", "sem" and
+# "nenhum". It is the Portuguese word after one of these words ("residentes no Rio"), before
+# one of those ("no modelo híbrido"), or in a sentence with a word that is Portuguese and
+# cannot be part of a name ("venha crescer no Nubank em uma vaga remota"). A place or a company
+# name proves nothing: "No remote work in Rio de Janeiro" is English.
+_PORTUGUESE = re.compile(
+    r"(?<![a-z0-9])(?:voce|noss[oa]s?|uma|que|esta|nao|vagas?|trabalho|buscamos|procuramos|venha|"
+    r"experiencia|modelo|formato|escritorio|presencial|atuacao|residentes|somos|temos|cliente|"
+    r"empresa|equipe|remot[oa]|hibrid[oa])(?![a-z0-9])"
+)
 _BEFORE_PORTUGUESE_NO = re.compile(
     r"(?<![a-z0-9])(?:residentes|trabalh(?:o|ar)|atua(?:cao|r)|presencial(?:mente)?|remot[oa]|"
     r"remotamente|hibrid[oa]|sede|escritorio|vaga|basead[oa]s?|localizad[oa]s?|situad[oa]s?|"
@@ -338,9 +366,13 @@ def _for_negation(folded: str) -> str:
 def _is_cue(text: str, cue: re.Match[str]) -> bool:
     word = cue.group()
     if word == "no":
+        ends = [m.end() for m in _SENTENCE_END.finditer(text, 0, cue.start())]
+        stop = _SENTENCE_END.search(text, cue.end())
+        sentence = text[ends[-1] if ends else 0 : stop.start() if stop else len(text)]
         return not (
             _BEFORE_PORTUGUESE_NO.search(text, 0, cue.start())
             or _AFTER_PORTUGUESE_NO.match(text, cue.end())
+            or _PORTUGUESE.search(sentence)
         )
     if word == "sem":
         return not (
@@ -362,7 +394,7 @@ def _scopes(text: str, cue: re.Match[str], start: int, end: int) -> bool:
     # "non-exempt full-time position": a prefix negates the word it is attached to.
     if cue.group() == "non" and words:
         return False
-    if cue.group() in ("no", "without") and _COPULA.search(between):
+    if cue.group() in ("no", "without") and _NOT_THERE_FOR.search(between):
         return False
     # A comma ends the clause ("no visa sponsorship, remote role") unless it separates
     # the items of a list ("no remote, hybrid or flexible work").
@@ -792,9 +824,10 @@ _PAY_VERB = (
     r"ganha[m]?|recebe[m]?)"
 )
 # What may stand between the person and the verb: a name, an aside, "of the company
-# currently". A new subject may not: "reporting to the CEO, you will earn".
+# currently". A new subject or a new clause may not: "reporting to the CEO, you will earn",
+# "work with the CEO and earn".
 _ASIDE = (
-    r"(?:(?!(?<![a-z0-9])(?:you|your|we|this|voce|sua|seu)(?![a-z0-9]))[^.!?\n;:]){0,60}?"
+    r"(?:(?!(?<![a-z0-9])(?:you|your|we|this|voce|sua|seu|and|e)(?![a-z0-9]))[^.!?\n;:]){0,60}?"
     r"(?<![a-z0-9])"
 )
 _PAY_OF_SOMEONE_ELSE = [
@@ -806,17 +839,31 @@ _PAY_OF_SOMEONE_ELSE = [
         rf"(?:(?:the|our|a|an|o|os|as|noss[oa]s?)\s)?(?P<who>{_SOMEONE_ELSE})(?![a-z0-9])",
         # Any group of people: "our interns earn", "os estagiários recebem".
         r"(?<![a-z0-9])(?:our|the|their|other|most|some|noss[oa]s|os|as)\s(?P<who>[a-z]+s)\s"
-        r"(?:[a-z]+\s){0,2}(?:earn|make|are paid|get paid|receive|take home|ganham|recebem)"
+        r"(?:[a-z]+\s){0,2}(?:earn|are paid|get paid|receive|take home|ganham|recebem)"
         r"(?![a-z0-9])",
     )
 ]
 
 
+# Words a title may open with before it names the job: "Senior VP of Sales".
+_TITLE_LEAD = (
+    r"\W*(?:(?:senior|sr|junior|jr|associate|assistant|deputy|executive|global|regional|group|"
+    r"vice)\W+)*"
+)
+
+
 def _pay_of_someone_else(sentence: str, title: str) -> bool:
-    for pattern in _PAY_OF_SOMEONE_ELSE:
+    for index, pattern in enumerate(_PAY_OF_SOMEONE_ELSE):
         for m in pattern.finditer(sentence):
-            who = m.group("who").split()[-1].removesuffix("s")
-            if not re.search(rf"(?<![a-z0-9]){re.escape(who)}", title):
+            who = re.escape(m.group("who").split()[-1].removesuffix("s"))
+            if index < 3:
+                # "VP of Engineering" is the VP; "Executive Assistant to the CEO" is not the CEO.
+                own = re.match(rf"{_TITLE_LEAD}{who}", title)
+            else:
+                own = re.search(rf"(?<![a-z0-9]){who}", title) and not re.search(
+                    rf"(?<![a-z0-9])(?:to|of|for|with|under)\s(?:[a-z]+\s){{0,2}}{who}", title
+                )
+            if not own:
                 return True
     return False
 

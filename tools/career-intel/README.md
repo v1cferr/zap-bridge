@@ -177,7 +177,7 @@ posting's title or description (at least four characters, unless it is a whole l
   amount, `max` the last, and the period must be stated in the same quote. An amount the
   posting states as what someone else is paid (`The CEO earns $500,000 per year`, `our interns
   earn $20 per hour`) is refused as `salary_of_someone_else`, unless the title of the posting is
-  that very job.
+  that very job (`VP of Engineering`, not `Executive Assistant to the CEO`).
 - **requirements**: the skill is kept only if the quote names its key or one of its aliases;
   otherwise the requirement is stored unmapped and does not count. Text the posting marks as
   optional (`a plus`, `nice to have`, `diferencial`, or a section header saying so) cannot be
@@ -193,20 +193,34 @@ not a contract role`, `no relocation to Lisbon`, `we do not pay $150,000`, `não
   `não está disponível`) or as the answer to a label or a question (`Remote role: No`).
 - `but`, a colon, a dash or a comma that is not part of a list ends the clause, so `not a hybrid
   position, it is a remote role` still states remote.
-- Look-alikes are not cues: `not only`, `no later than`, the `non-` of `non-exempt` for the words
-  after it, the Portuguese `no` of `no modelo híbrido`, the `SEM` of `an SEM specialist`.
+- Look-alikes are not cues: `not only`, `no later than`, `not less than`, the `non-` of
+  `non-exempt` for the words after it, the `SEM` of `an SEM specialist`.
+- The Portuguese `no` (`em` + `o`) is not a negation: `venha crescer no Nubank em uma vaga
+  remota` states remote. Portuguese negates with `não`, `sem` and `nenhum`. A Brazilian place or
+  company name does not make a sentence Portuguese: `No remote work in Rio de Janeiro` is
+  refused.
+- `no` keeps its scope past a verb (`no employee is permitted to work remotely`), except for a
+  thing that is not there for the role (`no visa sponsorship is available for this remote role`).
 
 Negation, someone else's pay and someone else's level are read in the posting, not in the quote:
 
 - in the whole sentence the quote stands in, a hard-wrapped sentence counting as one;
-- under the line that introduces a list, for a list item (`We do not offer:`);
+- under the line that introduces a list, for a list item (`We do not offer:` above `- remote
+  work`, `1. remote work` or a plain line), and with the answer on the next line (`Remote
+  role:` above `No`);
 - at every place the quote stands at, so `remote work` is refused when the posting says it
   once with a negation and once without. Quote the sentence you mean.
 
 The check errs on the careful side: a value refused by mistake is reported as not published. It
-is a word window and not a parser, so it misses a cue more than six words before the value, a
-wrapped line that starts with a capital letter, and wording outside the lists (`remote work is
-prohibited`, `off the table`).
+is a word window and not a parser:
+
+- It misses a cue more than six words before the value or before the end of a list header, a
+  wrapped line that starts with a capital letter, and wording outside the lists (`remote work is
+  prohibited`, `off the table`).
+- It refuses some valid values: a lower-case line under an unpunctuated line is read as the
+  rest of its sentence (`No agencies please` above `fully remote`), `U.S.` is never a sentence
+  end (`No relocation to the U.S. Fully remote.`), and every item under a header with a cue is
+  taken as negated.
 
 A rejection carries a reason code, and the value stays `NULL`, reported as not published.
 
