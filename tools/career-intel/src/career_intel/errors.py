@@ -14,8 +14,11 @@ MESSAGES = {
     # usage (exit 2)
     "usage": "The request is not valid.",
     "bad_config": "The configuration file is missing or invalid.",
-    "bad_request": "The request on stdin must be one JSON object with the documented fields.",
-    "input_too_large": "The input on stdin is larger than 2 MiB.",
+    "bad_request": "The request must be one JSON object with the documented fields.",
+    "input_too_large": "The input is larger than 2 MiB.",
+    "bad_input_name": "--input takes the name of a .json file in the inbox directory: letters, "
+    "digits, dot, underscore and hyphen, no path.",
+    "input_not_found": "No such request file in the inbox directory.",
     "bad_extraction": "The extraction must be a JSON object with 'fields' and 'requirements'.",
     "not_a_posting": "This link is an ATS board, not a single posting. List it with the "
     "board command.",

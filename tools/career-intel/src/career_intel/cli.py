@@ -1,26 +1,36 @@
 """career-intel command line.
 
-Arguments carry only values with a closed shape: integers and fixed flags. Everything a
-third party can influence (a URL, a company name, a title, pasted text, an extraction)
-arrives as one JSON object on stdin, so no caller ever has to place external text inside a
-shell command. The agent writes that object to a file with its file tool and redirects it.
+Arguments carry only values with a closed shape: integers, fixed flags and the name of a
+request file. Everything a third party can influence (a URL, a company name, a title,
+pasted text, an extraction) arrives as one JSON object, so no caller ever has to place
+external text inside a shell command. The agent writes that object with its file tool into
+the inbox directory and names it with `--input`; the same object is accepted on stdin.
 
-Safe to allowlist by command prefix as long as the harness refuses compound commands: every
-subcommand is read-only towards the outside (GET requests to an allowlisted host, or
-nothing), writes only its own database, and has no flag that widens the config.
+`--input` is not a path. It is a file name looked up in `<state_dir>/inbox` and nowhere
+else, so the tool still cannot be asked to read an arbitrary file, and the bot's commands
+need no shell operator at all: each one is a single line of fixed words, which is what lets
+a harness allowlist exact command forms instead of a prefix.
+
+Every subcommand is read-only towards the outside (GET requests to an allowlisted host, or
+nothing), writes only inside its own state directory, and has no flag that widens the config.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
+import re
+import stat
 import sys
 import traceback
+from pathlib import Path
 from typing import Any
 
 from . import __version__, config, output
-from .errors import CareerIntelError, UsageError
+from .config import Config
+from .errors import CareerIntelError, NotFoundError, UsageError
 from .service import App
 
 MAX_STDIN = 2 * 1024 * 1024
@@ -54,18 +64,71 @@ REQUESTS: dict[str, dict[str, tuple[bool, int]]] = {
 }
 
 
-def _stdin() -> str:
+INPUT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.json")
+INPUT_HELP = (
+    "name of a request file in <state_dir>/inbox (a name, not a path); it is read once "
+    "and removed. Without it the request is read from stdin"
+)
+
+
+def inbox_dir(cfg: Config) -> Path:
+    """The only directory `--input` reads from. Created 0700, like the state directory."""
+    inbox = cfg.state_dir / "inbox"
+    inbox.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return inbox
+
+
+def _from_inbox(cfg: Config, name: str) -> str:
+    """Read one request file by name and remove it.
+
+    The name cannot hold a separator, the inbox must be a real directory and the file a
+    regular file that is not a symlink, so the read cannot be pointed anywhere else.
+    """
+    if not INPUT_NAME.fullmatch(name):
+        raise UsageError("bad_input_name")
+    inbox = inbox_dir(cfg)
+    if inbox.is_symlink():
+        raise UsageError("bad_input_name")
+    try:
+        fd = os.open(inbox / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        raise NotFoundError("input_not_found") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise NotFoundError("input_not_found")
+        if info.st_size > MAX_STDIN:
+            raise UsageError("input_too_large")
+        raw = b""
+        while len(raw) <= MAX_STDIN and (chunk := os.read(fd, 1 << 16)):
+            raw += chunk
+    finally:
+        os.close(fd)
+    if len(raw) > MAX_STDIN:
+        raise UsageError("input_too_large")
+    # A request is used once: a stale file must not be picked up by a later run.
+    with contextlib.suppress(OSError):
+        os.unlink(inbox / name)
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise UsageError("bad_request") from exc
+
+
+def _payload(cfg: Config, name: str | None) -> str:
+    if name is not None:
+        return _from_inbox(cfg, name)
     data = sys.stdin.read(MAX_STDIN + 1)
     if len(data) > MAX_STDIN:
         raise UsageError("input_too_large")
     return data
 
 
-def read_request(command: str) -> dict[str, str | None]:
-    """One JSON object of strings from stdin, checked against the command's field list."""
+def read_request(command: str, cfg: Config, name: str | None) -> dict[str, str | None]:
+    """One JSON object of strings, checked against the command's field list."""
     spec = REQUESTS[command]
     try:
-        data = json.loads(_stdin())
+        data = json.loads(_payload(cfg, name))
     except ValueError as exc:
         raise UsageError("bad_request") from exc
     if not isinstance(data, dict):
@@ -93,20 +156,25 @@ def build_parser() -> argparse.ArgumentParser:
         description="Resolve public job postings, store them with provenance, verify grounded "
         "extractions and score them against the owner's career profile. Read-only towards "
         "the outside; never fetches LinkedIn; never applies to anything. Commands marked "
-        "(stdin) read one JSON object from stdin; external text is never an argument.",
+        "(request) read one JSON object, from the inbox file named by --input or from "
+        "stdin; external text is never an argument.",
     )
     parser.add_argument("--version", action="version", version=f"career-intel {__version__}")
     sub = parser.add_subparsers(dest="command", required=True, metavar="command")
 
     p = sub.add_parser(
         "resolve",
-        help="(stdin) resolve a job URL: {url, linkedin?, company?}",
+        help="(request) resolve a job URL: {url, linkedin?, company?}",
     )
     p.add_argument("--no-text", action="store_true", help="omit the description text")
+    p.add_argument("--input", metavar="NAME", help=INPUT_HELP)
 
-    sub.add_parser("probe", help="(stdin) find a company on the ATS boards: {company, title?}")
+    p = sub.add_parser(
+        "probe", help="(request) find a company on the ATS boards: {company, title?}"
+    )
+    p.add_argument("--input", metavar="NAME", help=INPUT_HELP)
 
-    p = sub.add_parser("board", help="(stdin) list an ATS board: {ats, org, query?, company?}")
+    p = sub.add_parser("board", help="(request) list an ATS board: {ats, org, query?, company?}")
     p.add_argument(
         "--store",
         action="store_true",
@@ -114,21 +182,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--all", action="store_true", help="with --store: store every posting")
     p.add_argument("--limit", type=int, default=40)
+    p.add_argument("--input", metavar="NAME", help=INPUT_HELP)
 
     sub.add_parser("refresh", help="refresh every board listed in the config")
 
-    sub.add_parser(
+    p = sub.add_parser(
         "ingest-text",
-        help="(stdin) store pasted or screenshot text: "
+        help="(request) store pasted or screenshot text: "
         "{company, title, text, url?, linkedin?, provenance?}",
     )
+    p.add_argument("--input", metavar="NAME", help=INPUT_HELP)
 
     p = sub.add_parser("show", help="print a stored posting")
     p.add_argument("job_id", type=int)
     p.add_argument("--no-text", action="store_true")
 
-    p = sub.add_parser("extract", help="(stdin) verify and store a grounded extraction")
+    p = sub.add_parser("extract", help="(request) verify and store a grounded extraction")
     p.add_argument("job_id", type=int)
+    p.add_argument("--input", metavar="NAME", help=INPUT_HELP)
 
     sub.add_parser("sync-profile", help="sync the career profile from the context repository")
     p = sub.add_parser("profile", help="print the synced profile")
@@ -152,24 +223,25 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "jobspy-search",
-        help="(stdin) optional Indeed/Glassdoor search, off unless enabled: "
+        help="(request) optional Indeed/Glassdoor search, off unless enabled: "
         "{site, query, location?}",
     )
     p.add_argument("--results", type=int, default=15)
     p.add_argument("--hours-old", type=int)
+    p.add_argument("--input", metavar="NAME", help=INPUT_HELP)
     return parser
 
 
 def run(app: App, args: argparse.Namespace) -> tuple[dict, Any]:
     cmd = args.command
     if cmd == "resolve":
-        req = read_request(cmd)
+        req = read_request(cmd, app.config, args.input)
         return app.resolve(req["url"], req["linkedin"], req["company"], not args.no_text)
     if cmd == "probe":
-        req = read_request(cmd)
+        req = read_request(cmd, app.config, args.input)
         return app.probe(req["company"], req["title"])
     if cmd == "board":
-        req = read_request(cmd)
+        req = read_request(cmd, app.config, args.input)
         return app.board(
             req["ats"],
             req["org"],
@@ -182,7 +254,7 @@ def run(app: App, args: argparse.Namespace) -> tuple[dict, Any]:
     if cmd == "refresh":
         return app.refresh()
     if cmd == "ingest-text":
-        req = read_request(cmd)
+        req = read_request(cmd, app.config, args.input)
         return app.ingest_text(
             req["text"],
             req["company"],
@@ -195,7 +267,7 @@ def run(app: App, args: argparse.Namespace) -> tuple[dict, Any]:
         return app.job_view(args.job_id, not args.no_text)
     if cmd == "extract":
         try:
-            payload = json.loads(_stdin())
+            payload = json.loads(_payload(app.config, args.input))
         except ValueError as exc:
             raise UsageError("bad_extraction") from exc
         return app.extract(args.job_id, payload)
@@ -212,7 +284,7 @@ def run(app: App, args: argparse.Namespace) -> tuple[dict, Any]:
     if cmd == "status":
         return app.status()
     if cmd == "jobspy-search":
-        req = read_request(cmd)
+        req = read_request(cmd, app.config, args.input)
         return app.jobspy_search(
             req["site"], req["query"], req["location"], args.results, args.hours_old
         )
