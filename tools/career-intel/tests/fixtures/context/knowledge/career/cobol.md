@@ -15,6 +15,4 @@ aliases: []
 evidence: "Fixture: archived skill."
 ---
 
-# COBOL
-
 Fixture note for the career-intel tests.

@@ -15,6 +15,4 @@ aliases: []
 evidence: "Fixture: never used professionally."
 ---
 
-# Rust
-
 Fixture note for the career-intel tests.

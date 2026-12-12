@@ -15,6 +15,4 @@ aliases: [retrieval-augmented generation, Retrieval Augmented Generation]
 evidence: "Fixture: shipped a RAG pipeline with hybrid search."
 ---
 
-# RAG
-
 Fixture note for the career-intel tests.

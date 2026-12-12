@@ -15,6 +15,4 @@ aliases: [k8s]
 evidence: "Fixture: runs a homelab cluster."
 ---
 
-# Kubernetes
-
 Fixture note for the career-intel tests.
