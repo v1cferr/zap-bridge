@@ -18,7 +18,12 @@
     },
     {
       "groupName": "GitHub Actions",
+      "matchManagers": ["github-actions"]
+    },
+    {
+      "description": "Pin actions and reusable workflows to commit SHAs, but not tool versions passed as inputs (golangci-lint's `version:`), which have no digest to pin",
       "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action", "workflow"],
       "pinDigests": true
     },
     {
