@@ -46,7 +46,7 @@ func newMembersBridge(t *testing.T, quota int) (*Bridge, *fakeWA, *fakeNotifier,
 	wa.alts = map[types.JID]types.JID{carolLID: carolPhone, carolPhone: carolLID}
 
 	fn := &fakeNtfy{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		var m ntfyMsg
 		if err := json.NewDecoder(r.Body).Decode(&struct {
 			Topic   *string `json:"topic"`

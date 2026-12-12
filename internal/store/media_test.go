@@ -35,7 +35,7 @@ func TestMediaTable(t *testing.T) {
 	}
 	got, err := s.GetMedia(ctx, "g1@g.us", "A")
 	if err != nil || got.Kind != "audio" || got.Status != MediaPending || got.Processing != ProcNone ||
-		string(got.Raw) != "\x01\x02\x03" || got.Frames != nil && len(got.Frames) != 0 {
+		string(got.Raw) != "\x01\x02\x03" || len(got.Frames) != 0 {
 		t.Fatalf("GetMedia = %+v, %v", got, err)
 	}
 	if _, err := s.GetMedia(ctx, "g1@g.us", "nope"); !errors.Is(err, ErrMediaNotFound) {

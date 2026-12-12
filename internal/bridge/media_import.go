@@ -30,11 +30,11 @@ func (m *Media) Import(ctx context.Context, item store.Media, src string) (store
 	if m.ImportRoot == "" {
 		return store.Media{}, ErrImportDisabled
 	}
-	real, err := m.checkImportPath(src)
+	resolved, err := m.checkImportPath(src)
 	if err != nil {
 		return store.Media{}, err
 	}
-	f, err := os.Open(real) //nolint:gosec // checkImportPath confined it to ImportRoot
+	f, err := os.Open(resolved) //nolint:gosec // checkImportPath confined it to ImportRoot
 	if err != nil {
 		return store.Media{}, err
 	}
@@ -52,7 +52,7 @@ func (m *Media) Import(ctx context.Context, item store.Media, src string) (store
 
 	ext := extension(item.Mime, item.FileName)
 	if ext == "bin" {
-		ext = extension("", real)
+		ext = extension("", resolved)
 	}
 	if item.Mime == "" {
 		item.Mime, _, _ = mime.ParseMediaType(mime.TypeByExtension("." + ext))
@@ -95,14 +95,14 @@ func (m *Media) checkImportPath(src string) (string, error) {
 	if !within(root, src) && !within(realRoot, src) {
 		return "", ErrImportOutside
 	}
-	real, err := filepath.EvalSymlinks(src)
+	resolved, err := filepath.EvalSymlinks(src)
 	if err != nil {
 		return "", err
 	}
-	if !within(realRoot, real) {
+	if !within(realRoot, resolved) {
 		return "", ErrImportOutside
 	}
-	return real, nil
+	return resolved, nil
 }
 
 func within(root, path string) bool {
