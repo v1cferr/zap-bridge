@@ -518,24 +518,45 @@ class App:
         extracted = q(
             "SELECT count(*) FROM v_jobs WHERE month >= ? AND extracted_at IS NOT NULL", (cutoff,)
         ).fetchone()[0]
-        with_salary = q(
-            "SELECT count(*) FROM v_jobs WHERE month >= ? AND salary_currency IS NOT NULL",
+        # Aliases are resolved here, at read time, so a requirement stored as `k8s` before
+        # the profile knew the alias still counts under `kubernetes`.
+        table = profile.lookup(self.conn)
+        demand: dict[str, dict] = {}
+        for r in q(
+            "SELECT j.id, r.kind, r.normalized_skill FROM v_jobs j "
+            "JOIN job_requirements r ON r.job_id = j.id "
+            "WHERE j.month >= ? AND r.normalized_skill IS NOT NULL",
             (cutoff,),
-        ).fetchone()[0]
-        skills = q(
-            "SELECT skill, sum(postings) AS postings, sum(required_in) AS required_in "
-            "FROM v_skill_demand_monthly WHERE month >= ? GROUP BY skill "
-            "ORDER BY postings DESC, skill LIMIT 25",
-            (cutoff,),
-        ).fetchall()
-        gaps = q(
-            "SELECT d.skill, sum(d.postings) AS postings, p.level, p.visibility "
-            "FROM v_skill_demand_monthly d "
-            "LEFT JOIN profile_skills p ON p.skill = d.skill WHERE d.month >= ? "
-            "AND (p.level IS NULL OR p.level IN ('unknown', 'none', 'learning')) "
-            "GROUP BY d.skill ORDER BY postings DESC, d.skill LIMIT 15",
-            (cutoff,),
-        ).fetchall()
+        ):
+            row = table.get(r["normalized_skill"])
+            key = row["skill"] if row is not None else r["normalized_skill"]
+            entry = demand.setdefault(key, {"jobs": set(), "required": set(), "row": row})
+            entry["jobs"].add(r["id"])
+            if r["kind"] == "required":
+                entry["required"].add(r["id"])
+        ranked = sorted(demand.items(), key=lambda kv: (-len(kv[1]["jobs"]), kv[0]))
+        skills = [
+            {"skill": k, "postings": len(v["jobs"]), "required_in": len(v["required"])}
+            for k, v in ranked[:25]
+        ]
+        gaps = []
+        for key, entry in ranked:
+            row = entry["row"]
+            level = row["level"] if row is not None else None
+            if level not in (None, "unknown", "none", "learning"):
+                continue
+            gap = {"skill": key, "postings": len(entry["jobs"]), "status": match.status_for(level)}
+            # The level itself only where the note may be shown to this audience.
+            if match.shareable(row, self.config, audience):
+                gap["profile_level"] = level
+            gaps.append(gap)
+        salary_where = (
+            "month >= ? AND salary_currency IS NOT NULL "
+            "AND coalesce(salary_min, salary_max) IS NOT NULL"
+        )
+        with_salary = q(f"SELECT count(*) FROM v_jobs WHERE {salary_where}", (cutoff,)).fetchone()[
+            0
+        ]
         caveats = []
         if total < 30:
             caveats.append(f"Small sample ({total} postings): report counts, not conclusions.")
@@ -558,21 +579,34 @@ class App:
             "work_mode_by_month": [dict(r) for r in q(
                 "SELECT * FROM v_work_mode_monthly WHERE month >= ? ORDER BY month, postings DESC",
                 (cutoff,))],
-            "skill_demand": [dict(r) for r in skills],
-            "demanded_skills_weak_or_absent_in_profile": [
-                {"skill": r["skill"], "postings": r["postings"],
-                 "status": match.status_for(r["level"]),
-                 # The level itself only where the note may be shown to this audience.
-                 **({"profile_level": r["level"]}
-                    if r["level"] and match.shareable(r, self.config, audience) else {})}
-                for r in gaps],
+            "skill_demand": skills,
+            "demanded_skills_weak_or_absent_in_profile": gaps[:15],
+            # Every view below covers the same window as the totals.
             "published_salaries": [dict(r) for r in q(
-                "SELECT * FROM v_salary_published ORDER BY postings DESC")],
-            "posting_lifetime": [dict(r) for r in q("SELECT * FROM v_posting_lifetime")],
+                "SELECT coalesce(priority_role, 'other') AS role, "
+                "coalesce(seniority, 'not published') AS seniority, salary_currency AS currency, "
+                "coalesce(salary_period, 'not published') AS period, count(*) AS postings, "
+                "min(coalesce(salary_min, salary_max)) AS lowest, "
+                "max(coalesce(salary_max, salary_min)) AS highest, "
+                "avg((coalesce(salary_min, salary_max) + coalesce(salary_max, salary_min)) / 2.0) "
+                f"AS avg_mid FROM v_jobs WHERE {salary_where} "
+                "GROUP BY 1, 2, 3, 4 ORDER BY postings DESC, 1, 2, 3, 4",
+                (cutoff,))],
+            "posting_lifetime": [dict(r) for r in q(
+                "SELECT coalesce(priority_role, 'other') AS role, count(*) AS closed_postings, "
+                "avg(julianday(closed_at) - julianday(coalesce(published_at, first_seen_at))) "
+                "AS avg_days FROM v_jobs WHERE month >= ? AND closed_at IS NOT NULL "
+                "GROUP BY 1 ORDER BY 1",
+                (cutoff,))],
             "caveats": caveats,
         }  # fmt: skip
         companies = q(
-            "SELECT * FROM v_company_activity ORDER BY priority_postings DESC, postings DESC LIMIT 15"
+            "SELECT company, count(*) AS postings, "
+            "count(CASE WHEN closed_at IS NULL THEN 1 END) AS open_postings, "
+            "count(priority_role) AS priority_postings, max(last_seen_at) AS last_seen_at "
+            "FROM v_jobs WHERE month >= ? GROUP BY company "
+            "ORDER BY priority_postings DESC, postings DESC, company LIMIT 15",
+            (cutoff,),
         ).fetchall()
         return trusted, {"companies": [dict(r) for r in companies]}
 
