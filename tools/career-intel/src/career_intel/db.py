@@ -240,7 +240,35 @@ def tx(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
             conn.execute("COMMIT")
 
 
+# Housekeeping bounds. The cache is a convenience and the event log a diagnostic aid:
+# neither is a record, so both stay small.
+EVENTS_KEEP = 5000
+CACHE_KEEP_S = 7 * 86400  # an expired body stays this long, for ETag revalidation
+CACHE_MAX_ROWS = 300
+CACHE_MAX_BYTES = 64 * 1024 * 1024
+
+
 def log_event(conn: sqlite3.Connection, at: str, kind: str, detail: str = "") -> None:
-    conn.execute(
+    cursor = conn.execute(
         "INSERT INTO events (at, kind, detail) VALUES (?, ?, ?)", (at, kind, detail[:2000])
     )
+    conn.execute("DELETE FROM events WHERE id <= ?", ((cursor.lastrowid or 0) - EVENTS_KEEP,))
+
+
+def prune_cache(conn: sqlite3.Connection, now: float) -> None:
+    """Drop cached answers that are old, then the oldest ones beyond the row and size caps."""
+    conn.execute(
+        "DELETE FROM fetch_cache WHERE fetched_at + max(ttl_s, ?) < ?", (CACHE_KEEP_S, now)
+    )
+    conn.execute(
+        "DELETE FROM fetch_cache WHERE url IN (SELECT url FROM fetch_cache "
+        "ORDER BY fetched_at DESC, url LIMIT -1 OFFSET ?)",
+        (CACHE_MAX_ROWS,),
+    )
+    total = 0
+    for row in conn.execute(
+        "SELECT url, length(body) AS size FROM fetch_cache ORDER BY fetched_at DESC, url"
+    ).fetchall():
+        total += row["size"] or 0
+        if total > CACHE_MAX_BYTES:
+            conn.execute("DELETE FROM fetch_cache WHERE url = ?", (row["url"],))

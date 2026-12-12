@@ -16,7 +16,7 @@ from urllib.parse import urljoin
 
 from . import __version__, policy
 from .config import Config
-from .db import log_event, tx
+from .db import log_event, prune_cache, tx
 from .errors import PolicyError, UpstreamError
 from .textutil import sha256
 
@@ -173,6 +173,7 @@ class Fetcher:
                         sha256(body.decode("utf-8", errors="replace")), now, keep,
                     ),
                 )  # fmt: skip
+                prune_cache(self.conn, now)
             return FetchResult(url, current, status, body, False, now)
         # Retry-After is the remote side's text: only a plain number of seconds is kept.
         retry = str(resp_headers.get("retry-after") or "").strip()

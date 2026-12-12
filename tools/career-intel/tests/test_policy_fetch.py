@@ -202,6 +202,43 @@ class FetcherPolicy(AppCase):
         self.assertTrue(self.app.fetcher.get(GH_JOB).from_cache)
         self.assertEqual(len(self.transport.calls), 2)
 
+    def test_the_cache_and_the_event_log_stay_bounded(self) -> None:
+        # Review finding 12: every body was kept forever and events were never pruned.
+        from unittest import mock
+
+        from career_intel import db
+
+        def cached() -> list[str]:
+            rows = self.app.conn.execute("SELECT url FROM fetch_cache ORDER BY fetched_at")
+            return [r["url"] for r in rows]
+
+        def board(n: int) -> str:
+            url = f"https://api.lever.co/v0/postings/org{n}?mode=json"
+            self.transport.routes[url] = "x" * 1000
+            return url
+
+        with mock.patch.object(db, "CACHE_MAX_ROWS", 3):
+            for n in range(5):
+                self.app.fetcher.get(board(n))
+            self.assertEqual(cached(), [board(2), board(3), board(4)])
+        with mock.patch.object(db, "CACHE_MAX_BYTES", 2500):
+            self.app.fetcher.get(board(5))
+            self.assertEqual(cached(), [board(4), board(5)])
+        # An expired body is kept a while for ETag revalidation, then dropped.
+        self.clock.advance(db.CACHE_KEEP_S - 60)
+        self.app.fetcher.get(board(6))
+        self.assertEqual(cached(), [board(4), board(5), board(6)])
+        self.clock.advance(120)
+        self.app.fetcher.get(board(7))
+        self.assertEqual(cached(), [board(6), board(7)])
+
+        with mock.patch.object(db, "EVENTS_KEEP", 10), db.tx(self.app.conn):
+            for n in range(25):
+                db.log_event(self.app.conn, "2026-12-12T00:00:00Z", "test", f"event {n}")
+        details = [r["detail"] for r in self.app.conn.execute(
+            "SELECT detail FROM events ORDER BY id")]  # fmt: skip
+        self.assertEqual(details, [f"event {n}" for n in range(15, 25)])
+
     def test_missing_boards_are_cached_negatively(self) -> None:
         url = "https://api.lever.co/v0/postings/nope?mode=json"
         self.assertEqual(self.app.fetcher.get(url).status, 404)
