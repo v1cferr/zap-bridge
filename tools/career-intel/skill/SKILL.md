@@ -109,9 +109,9 @@ career-intel trends --months <n> --owner-chat
      found and is what got stored) or `linkedin_page` (LinkedIn's copy was stored).
    - `status: needs_sender_input` (LinkedIn link that could not be read): go to 2.
      `linkedin_guest.outcome` says why: `disabled` (the source is off), `cooldown` or
-     `daily_cap` (no request was made), `blocked` (LinkedIn turned the tool away and a
-     30 minute cooldown started), `not_found`, `unreadable`, `upstream_error`,
-     `network_error`, `no_job_id` or `no_job` (the link names no job). **Do not run `resolve`
+     `daily_cap` (no request was made), `blocked` or `upstream_error` (LinkedIn turned the
+     tool away or failed, and a cooldown of at least 30 minutes started), `not_found`,
+     `unreadable`, `network_error`, `no_job_id` or `no_job` (the link names no job). **Do not run `resolve`
      again for that link in this run, whatever the outcome**: go to 2. Mention the reason in
      one line only if it helps the sender ("o LinkedIn bloqueou a leitura agora").
    - error `host_not_allowlisted` or `no_jsonld`: go to 2 (ask for a paste or screenshot).

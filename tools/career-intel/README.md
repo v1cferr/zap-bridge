@@ -181,14 +181,21 @@ When it is on:
   `Accept` and `Accept-Language` headers.
 - **Slow.** At most one LinkedIn request per 10 seconds, shared by concurrent runs, and at most
   `linkedin_guest_daily_cap` per UTC day (default 20, ceiling 50).
-- **Once per job.** A page that was read is kept for good, outside the cache caps, so the same
-  job id is never requested twice. A 404 is remembered for a day.
+- **Once per job.** A posting that was read is kept for good, outside the cache caps, and so
+  is a resolved short link, so the same job id is never requested twice. A 404, and a page with
+  no posting on it, is remembered for a day.
 - **A block ends it.** HTTP 403, 429 or 999, a redirect to the login wall or away from the job,
-  or a login wall or bot challenge served as the page starts a 30 minute cooldown, recorded in
-  `host_state` and in the event log. During the cooldown, or past the cap, `resolve` makes no
-  request and returns `needs_sender_input`. Nothing is retried.
+  or a login wall or bot challenge served as the page starts a cooldown, recorded in
+  `host_state` and in the event log. So does any other unexpected status (a 5xx), reported as
+  `upstream_error`. The cooldown is 30 minutes, or what a numeric `Retry-After` asks for when
+  that is longer, up to a day. During the cooldown, or past the cap, `resolve` makes no request
+  and returns `needs_sender_input`; a run that was waiting for its slot when the block landed
+  gives up too. Nothing is retried.
+- **Bounded parsing.** An answer larger than 2 MiB is not parsed and not kept, markup nested
+  deeper than 400 elements is not a posting, and the company, location and salary line are cut
+  at 200 characters, the description at 60,000.
 - **The original posting wins.** If the page's application link is a Greenhouse, Lever or Ashby
-  posting, or an allowlisted careers page whose JSON-LD has the same title, or if `probe` finds
+  posting or an allowlisted careers page (JSON-LD) **with the same title**, or if `probe` finds
   exactly one confident match for the company and title, that posting is stored as the source
   of truth (`provenance` `ats_api` or `jsonld`) and the LinkedIn id points to it. Otherwise
   LinkedIn's copy is stored with `source` `linkedin` and `provenance` `linkedin_guest`.
@@ -236,7 +243,13 @@ posting's title or description (at least four characters, unless it is a whole l
   salary`, `compensation`, `pay range`, `OTE`, `salário`) or a period attached to the amount
   (`R$ 12.000/mês`). A quote that mentions a bonus, a stipend, equity, an allowance, another
   benefit, a cost, funding, revenue or headcount is refused, so `Annual bonus of $10,000` and
-  `burn rate is $2M per year` are not salaries. A number has one reading, set by its
+  `burn rate is $2M per year` are not salaries. What the amount is, is read in the posting's
+  sentence and not only in the quote: the last such word before the amount decides, as does
+  one right after it, so `$10,000/yr` quoted out of `Annual bonus: $10,000/yr` or `$3,000/yr
+  learning stipend` is still refused, while `No bonus, but the salary is $7,000/mo` states a
+  salary. A bare amount in a list that a benefit line introduces (`Perks:`) is refused, the
+  two ends of a range stand on one line, and a currency code after the period (`$5,100/mo
+  CAD`) is the currency. A number has one reading, set by its
   separators (`150,000` is one hundred and fifty thousand, never 150). `min` is the first
   amount, `max` the last, and the period must be stated in the same quote. A range may repeat
   its period on both ends (`$150,000.00/yr - $200,000.00/yr`, `R$ 8.000,00/mês - R$

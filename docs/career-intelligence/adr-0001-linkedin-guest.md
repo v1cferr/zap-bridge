@@ -81,8 +81,8 @@ not make the access permitted.
 | Honest headers           | `User-Agent: career-intel/<version> (+repo URL)`, ordinary `Accept`     |
 | Rate limit               | One LinkedIn request per 10 seconds, shared across concurrent runs      |
 | Daily cap                | `linkedin_guest_daily_cap` requests per UTC day, default 20, ceiling 50 |
-| Once per job id          | An answer is cached for good; a resolved id is served from the database |
-| Cooldown                 | 403, 429, 999 or a login wall: no request for 30 minutes                |
+| Once per job id          | A posting is cached for good; a miss or an unreadable page for a day    |
+| Cooldown                 | 403, 429, 999, login wall, 5xx: 30 minutes, or Retry-After if longer    |
 | No retry                 | A failure ends the lookup; the caller gets `needs_sender_input`         |
 | Prefer the original      | Greenhouse, Lever, Ashby or JSON-LD is stored instead when found        |
 | Nothing inferred         | Fields the page lacks are not published; values pass the quote verifier |
@@ -97,7 +97,14 @@ Two details worth spelling out:
   not touch the network for LinkedIn at all and answers as if the source were off.
 - **A block is read broadly.** Besides the status codes, a redirect to the login wall, a
   redirect to anything that is not the same job, and a login wall or bot challenge served with
-  status 200 all count, and such a page is not cached.
+  status 200 all count, and such a page is not cached. Any other unexpected status, a 5xx
+  included, starts the same cooldown. A numeric `Retry-After` longer than 30 minutes is
+  honored, up to a day, and a run that was waiting for its slot when another run got blocked
+  makes no request.
+- **The original posting must be the same job.** An application link, like a careers page, is
+  used only when the posting behind it carries the same title as LinkedIn's page.
+- **The page is untrusted input to the parser too.** An answer over 2 MiB is not parsed,
+  nesting is bounded, and every field has a maximum length.
 
 ## Consequences
 
@@ -110,8 +117,8 @@ Two details worth spelling out:
   source of truth only for companies without a public Greenhouse, Lever or Ashby board or an
   allowlisted careers page.
 - The parser depends on class names LinkedIn can change at any time. When it stops matching,
-  the outcome is `unreadable` and the fallback applies; the kept page is parsed again once the
-  parser is fixed, without a new request.
+  the outcome is `unreadable` and the fallback applies; such a page is remembered for a day,
+  then asked for again.
 - Schema 3 adds the `linkedin_guest` provenance and three `host_state` columns
   (`blocked_until`, `day`, `day_count`). Existing databases are migrated on first use.
 
