@@ -240,25 +240,29 @@ posting's title or description (at least four characters, unless it is a whole l
   `office in Porto`, `candidates in Brazil`); `based on Python` is not one. A short code such as
   `US` must be written exactly so.
 - **salary**: exactly one currency-marked amount or range, with pay wording (`salary`, `base
-  salary`, `compensation`, `pay range`, `OTE`, `salário`) or a period attached to the amount
-  (`R$ 12.000/mês`). A quote that mentions a bonus, a stipend, equity, an allowance, another
-  benefit, a cost, funding, revenue or headcount is refused, so `Annual bonus of $10,000` and
-  `burn rate is $2M per year` are not salaries. What the amount is, is read in the posting's
-  sentence and not only in the quote: the last such word before the amount decides, as does
-  one right after it, so `$10,000/yr` quoted out of `Annual bonus: $10,000/yr` or `$3,000/yr
-  learning stipend` is still refused, while `No bonus, but the salary is $7,000/mo` states a
-  salary. A bare amount in a list that a benefit line introduces (`Perks:`) is refused, the
-  two ends of a range stand on one line, and a currency code after the period (`$5,100/mo
-  CAD`) is the currency. A number has one reading, set by its
-  separators (`150,000` is one hundred and fifty thousand, never 150). `min` is the first
-  amount, `max` the last, and the period must be stated in the same quote. A range may repeat
-  its period on both ends (`$150,000.00/yr - $200,000.00/yr`, `R$ 8.000,00/mês - R$
-  12.000,00/mês`, `$60/hr - $80/hr`): it is one salary when both ends state the same period in
-  the same currency and are joined by `-`, `–`, `to` or `até`. Two periods, two currencies or
-  any other joiner (`$60/hr and $80/hr`) are two amounts, and the quote is refused. An amount the
-  posting states as what someone else is paid (`The CEO earns $500,000 per year`, `our interns
-  earn $20 per hour`) is refused as `salary_of_someone_else`, unless the title of the posting is
-  that very job (`VP of Engineering`, not `Executive Assistant to the CEO`).
+  salary`, `compensation`, `pay range`, `OTE`, `salário`) or a period attached to the amount (`R$
+  12.000/mês`). A quote that mentions a bonus, a stipend, equity, an allowance, another benefit, a
+  cost, funding, revenue or headcount is refused, so `Annual bonus of $10,000` and `burn rate is $2M
+  per year` are not salaries. Pay wording counts only inside the quote or attached to the amount,
+  never from elsewhere in the sentence: `$5,200` quoted out of `a competitive salary plus $5,200 for
+  a laptop` is refused, and `No bonus, but salary is $150,100` is quoted as `salary is $150,100`.
+  What refuses an amount is read in the posting's whole sentence: the last pay or benefit word
+  before the amount decides, as does a benefit word right after it, so `$10,000/yr` quoted out of
+  `Annual bonus: $10,000/yr` or `$3,000/yr learning stipend` is still refused. A benefit word
+  directly before the pay word names a benefit (`Equity compensation`, `Relocation pay`), and so
+  does one after the amount behind `as a` or `in company` (`$10,300/yr as a bonus`); benefits added
+  to a salary (`Salary: $120,300/yr plus bonus and equity`) leave it a salary. A bare amount in a
+  list that a benefit line introduces (`Perks:`) is refused, the two ends of a range stand on one
+  line, and a currency code after the period (`$5,100/mo CAD`) is the currency. A number has one
+  reading, set by its separators (`150,000` is one hundred and fifty thousand, never 150). `min` is
+  the first amount, `max` the last, and the period must be stated in the same quote. A range may
+  repeat its period on both ends (`$150,000.00/yr - $200,000.00/yr`, `R$ 8.000,00/mês - R$
+  12.000,00/mês`, `$60/hr - $80/hr`): it is one salary when both ends state the same period in the
+  same currency and are joined by `-`, `–`, `to` or `até`. Two periods, two currencies or any other
+  joiner (`$60/hr and $80/hr`) are two amounts, and the quote is refused. An amount the posting
+  states as what someone else is paid (`The CEO earns $500,000 per year`, `our interns earn $20 per
+  hour`) is refused as `salary_of_someone_else`, unless the title of the posting is that very job
+  (`VP of Engineering`, not `Executive Assistant to the CEO`).
 - **requirements**: the skill is kept only if the quote names its key or one of its aliases;
   otherwise the requirement is stored unmapped and does not count. Text the posting marks as
   optional (`a plus`, `nice to have`, `diferencial`, or a section header saying so) cannot be
