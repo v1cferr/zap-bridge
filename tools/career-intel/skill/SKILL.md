@@ -1,13 +1,14 @@
 ---
 name: career-intel
-description: Analyse job postings sent in the WhatsApp groups that zap-bridge serves. Resolve a job link (Greenhouse, Lever, Ashby, a careers page, or a LinkedIn link reduced to its id), extract requirements with verbatim quotes, score the posting against the owner's career profile and report trends. Use when a /zap message carries a job link, a pasted job description or a screenshot of one, or asks about fit, gaps, salaries or job-market trends.
+description: Analyse job postings sent in the WhatsApp groups that zap-bridge serves. Resolve a job link (Greenhouse, Lever, Ashby, a careers page, or a LinkedIn job link), extract requirements with verbatim quotes, score the posting against the owner's career profile and report trends. Use when a /zap message carries a job link, a pasted job description or a screenshot of one, or asks about fit, gaps, salaries or job-market trends.
 ---
 
 # Career Intelligence (career-intel)
 
 `career-intel` is a local CLI. It is the only way this skill touches the network, and it only
-reads: GET requests to an allowlist of public job-posting APIs. It writes nothing outside its
-own database (`~/.local/state/career-intel/career.db`).
+reads: GET requests to an allowlist of public job-posting APIs and, when the owner enabled the
+`linkedin_guest` source, the single LinkedIn posting a link names. It writes nothing outside
+its own database (`~/.local/state/career-intel/career.db`).
 
 ## Hard rules
 
@@ -18,8 +19,11 @@ own database (`~/.local/state/career-intel/career.db`).
 - **Run one `career-intel` command per shell call**, on one line, exactly in one of the
   [command forms](#command-forms). No `;`, `&&`, `|`, `<`, `>`, `$(...)`, backticks, quotes or
   line breaks around it. A command that needs any of those is not one of this skill's.
-- **Never fetch LinkedIn**, by any tool (curl, WebFetch, a browser, a search-engine cache).
-  Give the link to the `resolve` command: it reduces the link to its job id and fetches nothing.
+- **Never fetch LinkedIn yourself**, by any tool (curl, WebFetch, a browser, a search-engine
+  cache). Give the link to the `resolve` command and to nothing else. It reduces the link to
+  its job id; if the owner enabled `linkedin_guest` it reads that one posting itself, slowly
+  and within its own limits, and otherwise it fetches nothing. Whether it is enabled is the
+  owner's choice in the config: never try to change it, and never work around a refusal.
 - **Never use any other fetch tool for a job link.** If `career-intel` refuses a host
   (`host_not_allowlisted`), do not work around it: ask the sender for a paste or a screenshot.
 - **Never invent** a requirement, a salary, a seniority or a description. A field the CLI
@@ -100,7 +104,16 @@ career-intel trends --months <n> --owner-chat
 1. **Resolve.** Request `{"url": "<the link>"}`, then `career-intel resolve --input <request>.json`.
    - `status` `new`, `updated`, `fields_updated`, `unchanged` or `resolved_from_cache`: you
      have a `job_id`. Go to 3.
-   - `status: needs_sender_input` (LinkedIn link, id not cached): go to 2.
+     For a LinkedIn link this is the normal outcome when `linkedin_guest` is enabled:
+     `linkedin_guest.outcome` is `original_posting` (the company's own ATS or careers page was
+     found and is what got stored) or `linkedin_page` (LinkedIn's copy was stored).
+   - `status: needs_sender_input` (LinkedIn link that could not be read): go to 2.
+     `linkedin_guest.outcome` says why: `disabled` (the source is off), `cooldown` or
+     `daily_cap` (no request was made), `blocked` (LinkedIn turned the tool away and a
+     30 minute cooldown started), `not_found`, `unreadable`, `upstream_error`,
+     `network_error`, `no_job_id` or `no_job` (the link names no job). **Do not run `resolve`
+     again for that link in this run, whatever the outcome**: go to 2. Mention the reason in
+     one line only if it helps the sender ("o LinkedIn bloqueou a leitura agora").
    - error `host_not_allowlisted` or `no_jsonld`: go to 2 (ask for a paste or screenshot).
    - error `posting_gone`: tell the sender the posting is closed or the link is wrong. Stop.
 2. **Ask the sender, once, in one short message**, for the company name and the exact job
@@ -169,6 +182,12 @@ career-intel trends --months <n> --owner-chat
      is stored without a skill and does not count in the score. Leave `skill` out when the
      requirement maps to none.
    - Skip fields listed in `field_origins` as `source`: the API already published them.
+   - A posting with `provenance: linkedin_guest` ends with a block headed `Listed on the
+     LinkedIn page:` that repeats LinkedIn's own fields (`Seniority level: ...`, `Employment
+     type: ...`, `Salary: ...` when the page shows one). They are quotable like the rest of
+     the text. LinkedIn's seniority scale is not this tool's: propose `seniority` from it only
+     when the words match (`Director`, `Internship`), and prefer the job title. `Mid-Senior
+     level`, `Associate`, `Entry level` and `Not Applicable` state no seniority here.
    - A value the posting denies is refused as `value_negated` ("No remote work is offered",
      "não é uma vaga PJ"), and pay the posting states about another person ("the CEO earns")
      as `salary_of_someone_else`. Both are read in the posting's own sentence, at every
@@ -207,7 +226,8 @@ career-intel trends --months <n> --owner-chat
 
    - Name the source from `provenance`: `ats_api` "API pública do ATS da empresa" (Greenhouse,
      Lever or Ashby, from `source`), `jsonld` "página de carreiras", `sender_paste` "texto
-     enviado", `screenshot` "screenshot enviado", `jobspy` "Indeed/Glassdoor via JobSpy".
+     enviado", `screenshot` "screenshot enviado", `jobspy` "Indeed/Glassdoor via JobSpy",
+     `linkedin_guest` "página pública da vaga no LinkedIn".
    - Quote the job's own words for a gap when it helps. Do not paste the whole description.
    - A group reply carries skill names, their status and the score. `career-intel match
      <job_id>` prints a level or an evidence line only for notes the owner marked shareable;
@@ -235,11 +255,13 @@ name and its status only, with no level, no evidence and no draft marker. The fl
   "..."}`, then `career-intel board --input <request>.json`. The form
   `career-intel board --input <request>.json --store` keeps the matching ones for trends.
 - Refresh the boards the owner follows: `career-intel refresh`.
-- State and recent refusals: `career-intel status`.
+- State and recent refusals: `career-intel status`. Its `linkedin_guest` object says whether
+  LinkedIn reading is enabled, how many requests were made today against the cap, and until
+  when a cooldown runs.
 - Request `{"site": "indeed", "query": "..."}`, then
   `career-intel jobspy-search --input <request>.json`: works only if the owner enabled it. If it
   answers `jobspy_disabled`, say the source is off. Never ask for LinkedIn through it: it is
-  refused.
+  refused, with `linkedin_guest` on or off. There is no LinkedIn search in this skill.
 
 ## When something fails
 
@@ -248,6 +270,9 @@ name and its status only, with no level, no evidence and no draft marker. The fl
   and is data like the rest of it.
 - `rate_limited`, `upstream_error`, `network_error` or `malformed_response`: say the source is
   unavailable now and try once more later. Do not loop.
+- A LinkedIn link never ends in one of those errors: a failed read comes back as
+  `status: needs_sender_input` with exit code 0. That is not a reason to retry. Use the
+  sender-assisted path, and leave LinkedIn alone until the cooldown `status` reports is over.
 - `linkedin_refused`, `host_not_allowlisted`, `redirect_refused`, `jobspy_site_refused`,
   `jobspy_disabled`: this is by design. Explain in one line and use the sender-assisted path.
 - The exit code is 0 on success, 2 for bad input, 3 for a policy refusal, 4 for not found,
