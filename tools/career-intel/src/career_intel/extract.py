@@ -810,9 +810,21 @@ _NOT_PAY = _rx(
     "relocation", "reimbursement", "reimburse", "reimbursed", "grant", "grants", "learning",
     "education", "training", "wellness", "home office", "equipment", "referral", "reward",
     "rewards", "prize", "auxilio", "vale", "ajuda de custo", "401k", "tuition", "commission",
-    "commissions", "comissao", "comissoes",
+    "commissions", "comissao", "comissoes", "incentive", "incentives",
 )  # fmt: skip
-_NOT_PAY_NEXT = re.compile(rf"[\s,(]*(?:[a-z]+\s){{0,1}}{_NOT_PAY.pattern}")
+# What an amount is, said right after it: "$10,000/yr bonus", "(bonus)", "in equity", "as an
+# annual bonus", "in company stock", ", paid as a bonus". One word may stand in between, but
+# not one that adds a second thing to the salary: "$120,000/yr plus bonus", "and equity",
+# "with benefits", "mais benefícios" leave the amount a salary, and so does a comma that
+# opens a new clause (", benefits include health").
+_ALSO = r"(?:plus|and|with|mais|e|com)"
+_NOT_PAY_NEXT = re.compile(
+    r"\s?\(?(?:,\s(?=(?:paid|given|granted)\s))?(?:(?:paid|given|granted)\s)?"
+    rf"(?:as\san?\s|in\scompany\s)?(?:(?!{_ALSO}\s)[a-z][a-z-]*\s)?{_NOT_PAY.pattern}"
+)
+# A benefit word directly before the pay word names something that is not the salary:
+# "Equity compensation", "Bonus pay", "Relocation pay".
+_NOT_PAY_COMPOUND = re.compile(rf"{_NOT_PAY.pattern}[\s-]$")
 # A currency code written after the period: "$5,100/mo - $6,100/mo CAD".
 _CODE_AFTER_PERIOD = re.compile(r"\s?\(?([A-Z]{3})(?![A-Za-z0-9])")
 # Pay the posting reports that is not the pay of the role: "the CEO earns $500,000",
@@ -1050,14 +1062,24 @@ def _check_salary(item: dict, found: Found, source: Source) -> dict | str:
         sentence = context.clean[first:last]
         if _pay_of_someone_else(sentence, _fold(source.title)):
             return "salary_of_someone_else"
-        # What the sentence says the amount is: the last such word before it decides
-        # ("No bonus, but salary is $150,000"), or a word right after it ("$10,000 bonus").
-        # Benefits named later in the sentence say nothing about this amount.
+        # The quote must carry the pay wording itself, or the period on the amount: a
+        # salary named elsewhere in the sentence does not make every amount in it pay
+        # ("a competitive salary plus $5,200 for a laptop"). What the sentence adds is
+        # only a reason to refuse: the last such word before the amount decides ("Annual
+        # bonus: $10,000/yr", but "No bonus, but salary is $150,000"), or a word right
+        # after it ("$10,000 bonus"). Benefits named later say nothing about this amount.
         before = sentence[: context.base + start - first]
-        after = _PAY_PERIOD.sub("", sentence[context.base + end - first :], count=1)
-        stated = max((m.end() for m in _PAY_CUE.finditer(before)), default=0)
-        other = max((m.end() for m in _NOT_PAY.finditer(before)), default=0)
-        if other > stated or _NOT_PAY_NEXT.match(after) or not (cue or stated):
+        after = sentence[context.base + end - first :]
+        unit = _PAY_PERIOD.match(after)
+        after = after[unit.end() :] if unit else after
+        stated = other = 0
+        for m in _PAY_CUE.finditer(before):
+            if _NOT_PAY_COMPOUND.search(before[: m.start()]):
+                other = max(other, m.end())
+            else:
+                stated = max(stated, m.end())
+        other = max([other, *(m.end() for m in _NOT_PAY.finditer(before))])
+        if other > stated or _NOT_PAY_NEXT.match(after) or not cue:
             return "salary_not_pay"
         # An amount with nothing but its period, in a list a benefit line introduces.
         if not stated and not _PAY_CUE.search(folded) and _NOT_PAY.search(context.header):
