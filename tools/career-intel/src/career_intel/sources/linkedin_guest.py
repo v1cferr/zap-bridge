@@ -16,6 +16,7 @@ from __future__ import annotations
 import html
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, urlsplit
@@ -41,6 +42,21 @@ _SELECTORS = {
 }
 _SKIP = frozenset({"script", "style", "noscript", "template"})
 _LOCATION_CLASS = "topcard__flavor--bullet"
+
+# Bounds on what one page may cost and may store. A real posting is far inside all of them;
+# a page outside them is not parsed, or has the field cut.
+MAX_DOCUMENT = 2 * 1024 * 1024
+MAX_DEPTH = 400
+MAX_REPEATS = 40  # captures kept per repeated field (criteria, top-card flavors)
+MAX_CAPTURE = 300_000  # characters of markup kept for one field
+MAX_FIELD = 200  # company, location, salary line
+MAX_DESCRIPTION = 60_000
+
+
+class _TooDeep(Exception):
+    """The markup nests deeper than any posting does."""
+
+
 _REPEATED = ("flavor", "criteria_label", "criteria_value")
 
 # What a page with no posting on it looks like when LinkedIn is turning the client away.
@@ -77,12 +93,20 @@ class _Capture:
     keep_html: bool
     location: bool = False
     parts: list[str] = field(default_factory=list)
+    size: int = 0
+
+    def add(self, text: str) -> None:
+        if self.size < MAX_CAPTURE:
+            self.parts.append(text)
+            self.size += len(text)
 
 
 class _Page(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.open: list[str] = []
+        self.counts: Counter[str] = Counter()  # open tags by name, so lookups stay constant
+        self.hidden = 0  # open script, style, noscript and template elements
         self.active: list[_Capture] = []
         self.found: dict[str, list[tuple[str, bool]]] = {}
         self.apply_comment: str | None = None
@@ -91,10 +115,14 @@ class _Page(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list) -> None:
         for capture in self.active:
             if capture.keep_html:
-                capture.parts.append(self.get_starttag_text() or "")
+                capture.add(self.get_starttag_text() or "")
         if tag in _VOID:
             return
+        if len(self.open) >= MAX_DEPTH:
+            raise _TooDeep
         self.open.append(tag)
+        self.counts[tag] += 1
+        self.hidden += tag in _SKIP
         values = dict(attrs)
         if tag == "code" and values.get("id") == "applyUrl":
             self._in_apply = True
@@ -106,6 +134,8 @@ class _Page(HTMLParser):
                 continue
             if any(c.key == key for c in self.active):
                 continue
+            if len(self.found.get(key, ())) >= MAX_REPEATS:
+                continue
             self.active.append(
                 _Capture(key, len(self.open), key == "description", _LOCATION_CLASS in classes)
             )
@@ -113,14 +143,16 @@ class _Page(HTMLParser):
     def handle_startendtag(self, tag: str, attrs: list) -> None:
         for capture in self.active:
             if capture.keep_html:
-                capture.parts.append(self.get_starttag_text() or "")
+                capture.add(self.get_starttag_text() or "")
 
     def handle_endtag(self, tag: str) -> None:
-        if tag in _VOID or tag not in self.open:
+        if tag in _VOID or not self.counts[tag]:
             return
         # An end tag closes everything opened inside it that was left unclosed.
         while self.open:
             closed = self.open.pop()
+            self.counts[closed] -= 1
+            self.hidden -= closed in _SKIP
             if closed == tag:
                 break
         if tag == "code":
@@ -133,18 +165,17 @@ class _Page(HTMLParser):
                 )
             else:
                 if capture.keep_html:
-                    capture.parts.append(f"</{tag}>")
+                    capture.add(f"</{tag}>")
                 still.append(capture)
         self.active = still
 
     def handle_data(self, data: str) -> None:
-        hidden = any(tag in _SKIP for tag in self.open)
         for capture in self.active:
             if capture.keep_html:
                 # Kept with its tags: html_to_text drops scripts and styles itself.
-                capture.parts.append(html.escape(data, quote=False))
-            elif not hidden:
-                capture.parts.append(data)
+                capture.add(html.escape(data, quote=False))
+            elif not self.hidden:
+                capture.add(data)
 
     def handle_comment(self, data: str) -> None:
         if self._in_apply and self.apply_comment is None:
@@ -181,16 +212,23 @@ def _apply_url(comment: str | None) -> str | None:
         value = inner
     else:
         return None
-    return value[:2000] if parts.scheme == "https" and host else None
+    if parts.scheme != "https" or not host or parts.username or parts.password:
+        return None
+    # A plain address only: no whitespace or control character anywhere in it.
+    if len(value) > 2000 or re.search(r"[\s\x00-\x1f\x7f]", value):
+        return None
+    return value
 
 
 def parse(document: str) -> GuestPage | None:
     """The posting on a guest fragment or a public job page; None when there is none."""
+    if len(document or "") > MAX_DOCUMENT:
+        return None
     page = _Page()
     try:
         page.feed(document or "")
         page.close()
-    except (AssertionError, ValueError, RecursionError):
+    except (_TooDeep, AssertionError, ValueError, RecursionError):
         return None
 
     def first(key: str) -> str | None:
@@ -201,18 +239,22 @@ def parse(document: str) -> GuestPage | None:
 
     title = first("title")
     raw = next((t for t, _ in page.found.get("description", []) if t.strip()), "")
-    description = html_to_text(raw)
+    description = html_to_text(raw)[:MAX_DESCRIPTION].rstrip()
     if not title or not description:
         return None
+
+    def short(text: str | None) -> str | None:
+        return text[:MAX_FIELD].rstrip() if text else None
+
     flavors = [(collapse(t), loc) for t, loc in page.found.get("flavor", []) if collapse(t)]
     labels = [collapse(t) for t, _ in page.found.get("criteria_label", [])]
     values = [collapse(t) for t, _ in page.found.get("criteria_value", [])]
     return GuestPage(
         title=title[:300],
         description=description,
-        company=(first("company_link") or next((t for t, loc in flavors if not loc), None)),
-        location=next((t for t, loc in flavors if loc), None),
-        salary=first("salary"),
+        company=short(first("company_link") or next((t for t, loc in flavors if not loc), None)),
+        location=short(next((t for t, loc in flavors if loc), None)),
+        salary=short(first("salary")),
         apply_url=_apply_url(page.apply_comment),
         # A label without its value (or the reverse) is dropped rather than paired by guess.
         criteria=(
