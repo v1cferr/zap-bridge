@@ -33,6 +33,8 @@ DEFAULT_TARGET_ROLES: dict[str, list[str]] = {
 
 DEFAULT_WEIGHTS = {"required": 3.0, "technology": 2.0, "nice_to_have": 1.0}
 JOBSPY_ALLOWED_SITES = ("indeed", "glassdoor")
+LINKEDIN_GUEST_DEFAULT_CAP = 20
+LINKEDIN_GUEST_MAX_CAP = 50
 
 
 @dataclass
@@ -62,6 +64,9 @@ class Config:
     jobspy_sites: tuple[str, ...] = JOBSPY_ALLOWED_SITES
     jobspy_min_interval_s: float = 10.0
     jobspy_country: str = "brazil"
+    # Logged-out reading of one LinkedIn job per link. Off unless the owner turns it on.
+    linkedin_guest: bool = False
+    linkedin_guest_daily_cap: int = LINKEDIN_GUEST_DEFAULT_CAP
 
     @property
     def db_path(self) -> Path:
@@ -103,6 +108,16 @@ def load(path: Path | None = None) -> Config:
         ),
     )
     try:
+        # A switch that accepts LinkedIn's terms must be an explicit boolean: `"false"` or
+        # `1` is a mistake, not a yes.
+        guest = data.get("linkedin_guest", False)
+        cap = data.get("linkedin_guest_daily_cap", LINKEDIN_GUEST_DEFAULT_CAP)
+        if not isinstance(guest, bool) or isinstance(cap, bool) or not isinstance(cap, int):
+            raise ValueError("linkedin_guest must be true or false, its daily cap an integer")
+        cfg.linkedin_guest = guest
+        # The cap is not configurable past a ceiling: this source stays occasional.
+        cfg.linkedin_guest_daily_cap = max(0, min(cap, LINKEDIN_GUEST_MAX_CAP))
+
         profile = data.get("profile", {})
         cfg.career_subdir = str(profile.get("career_subdir", cfg.career_subdir))
         cfg.share_visibility = tuple(profile.get("share_visibility", cfg.share_visibility))

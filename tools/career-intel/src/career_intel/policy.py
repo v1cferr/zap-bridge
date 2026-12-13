@@ -1,15 +1,22 @@
 """Outbound request policy: the one place that decides what may be fetched.
 
 Read-only (GET), HTTPS only, exact host allowlist. LinkedIn is refused before the allowlist
-is even consulted, so no configuration can turn this tool into a LinkedIn scraper.
+is even consulted, so no allowlist entry can turn this tool into a LinkedIn scraper.
+
+The one exception is spelled out at the bottom of this file: the `linkedin_guest` source
+(off by default, see docs/career-intelligence/adr-0001-linkedin-guest.md) may read a single
+job posting by its numeric id. It does not go through `check_url`: it has its own closed
+set of URL shapes, built from digits this tool extracted, and every other LinkedIn URL
+stays refused.
 """
 
 from __future__ import annotations
 
 import contextlib
 import ipaddress
+import re
 import unicodedata
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from .errors import PolicyError
 
@@ -23,7 +30,7 @@ ATS_API_HOSTS = frozenset(
     }
 )
 
-# Never fetched, whatever the config says.
+# Never fetched through `check_url`, whatever the config says.
 DENIED_SUFFIXES = ("linkedin.com", "lnkd.in", "licdn.com")
 
 
@@ -198,3 +205,71 @@ def check_url(url: str, extra_hosts: tuple[str, ...] = ()) -> str:
     if not _host_allowed(host, extra_hosts):
         raise PolicyError("host_not_allowlisted", detail={"host": host})
     return host
+
+
+# ---- linkedin_guest: one job posting by id, logged out ----------------------------------
+
+LINKEDIN_JOB_ID = re.compile(r"[0-9]{6,20}")
+LNKD_TOKEN = re.compile(r"[A-Za-z0-9_-]{3,40}")
+_LINKEDIN_JOB_HOST = re.compile(r"(?:(?:www|[a-z]{2})\.)?linkedin\.com")
+_AUTHWALL_PATH = re.compile(r"/(?:authwall|login|uas/|checkpoint/|signup|m/login|start/)", re.I)
+
+
+def linkedin_guest_url(job_id: str) -> str:
+    """The logged-out fragment LinkedIn serves for one posting."""
+    if not LINKEDIN_JOB_ID.fullmatch(job_id):
+        raise PolicyError("linkedin_refused")
+    return f"https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{job_id}"
+
+
+def linkedin_view_url(job_id: str) -> str:
+    """The public page of one posting."""
+    if not LINKEDIN_JOB_ID.fullmatch(job_id):
+        raise PolicyError("linkedin_refused")
+    return f"https://www.linkedin.com/jobs/view/{job_id}"
+
+
+def lnkd_url(token: str) -> str:
+    """A LinkedIn short link, rebuilt from its token."""
+    if not LNKD_TOKEN.fullmatch(token):
+        raise PolicyError("linkedin_refused")
+    return f"https://lnkd.in/{token}"
+
+
+def _plain_https(url: str) -> tuple[str, str, str] | None:
+    """(host, path, query) of an https URL with no credentials and no port, else None."""
+    try:
+        parts = urlsplit(url)
+        if parts.scheme != "https" or parts.username or parts.password or parts.port:
+            return None
+        return (parts.hostname or "").lower(), parts.path, parts.query
+    except ValueError:
+        return None
+
+
+def is_linkedin_job_url(url: str, job_id: str) -> bool:
+    """Whether a URL is this very posting on LinkedIn: the only LinkedIn URLs ever requested.
+
+    Used for the first request and again for a redirect target, so a redirect is followed
+    only when it stays on the same job (`www` to a country host, an id to its slug form).
+    """
+    found = _plain_https(url)
+    if not found or not LINKEDIN_JOB_ID.fullmatch(job_id):
+        return False
+    host, path, _ = found
+    if not _LINKEDIN_JOB_HOST.fullmatch(host):
+        return False
+    if path == f"/jobs-guest/jobs/api/jobPosting/{job_id}":
+        return True
+    return re.fullmatch(rf"/jobs/view/(?:[^/]*-)?{job_id}/?", path) is not None
+
+
+def is_linkedin_authwall(url: str) -> bool:
+    """Whether a redirect target is LinkedIn's login wall rather than content."""
+    found = _plain_https(url)
+    if not found:
+        return False
+    host, path, query = found
+    if not is_denied_host(host):
+        return False
+    return bool(_AUTHWALL_PATH.match(path)) or "session_redirect" in parse_qs(query)

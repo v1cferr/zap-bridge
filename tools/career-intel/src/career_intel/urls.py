@@ -16,6 +16,7 @@ class JobUrl:
     org: str | None = None
     job_id: str | None = None
     region: str | None = None  # lever: "eu" for the EU instance
+    short: str | None = None  # linkedin: the token of an lnkd.in short link
 
 
 def classify(url: str) -> JobUrl:
@@ -32,14 +33,20 @@ def classify(url: str) -> JobUrl:
     query = parse_qs(parts.query)
 
     if policy.is_denied_host(host):
-        # A LinkedIn link is an identifier, never something to fetch.
-        job_id = None
+        # A LinkedIn link is an identifier. Only the linkedin_guest source, when the owner
+        # enabled it, turns the id into a request, and it builds that URL itself.
+        job_id = short = None
         m = re.search(r"/jobs/view/(?:[^/?#]*?-)?(\d{6,})(?:[/?#]|$)", parts.path + "/")
+        current = query.get("currentJobId", [""])[0]
         if m:
             job_id = m.group(1)
-        elif query.get("currentJobId", [""])[0].isdigit():
-            job_id = query["currentJobId"][0]
-        return JobUrl("linkedin", url, job_id=job_id)
+        elif current.isascii() and current.isdigit():
+            job_id = current
+        elif host == "lnkd.in" and len(segs) == 1 and policy.LNKD_TOKEN.fullmatch(segs[0]):
+            short = segs[0]
+        if job_id and not policy.LINKEDIN_JOB_ID.fullmatch(job_id):
+            job_id = None
+        return JobUrl("linkedin", url, job_id=job_id, short=short)
 
     if host in ("boards.greenhouse.io", "job-boards.greenhouse.io", "job-boards.eu.greenhouse.io"):
         if segs[:1] == ["embed"] and query.get("for") and query.get("token"):
