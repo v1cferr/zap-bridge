@@ -512,6 +512,542 @@ class SecondReviewQuotes(AppCase):
         )
 
 
+NEGATED_POSTING = """About the job
+No remote work is offered.
+This is not a contract role.
+Please note: this is not a hybrid position, the team meets every day.
+No relocation to Lisbon is offered.
+We do not have an office in Berlin.
+Home office is not available here.
+We don\u2019t offer part-time or temporary positions.
+We are not hiring a Senior Backend Engineer this quarter.
+This is not an internship.
+The job is in-person rather than fully remote.
+A vaga não é remota.
+Sem trabalho remoto.
+Trabalho híbrido não é oferecido.
+Não é uma vaga PJ.
+Não é uma vaga de estágio.
+Não buscamos uma pessoa sênior.
+Não temos escritório em Curitiba.
+"""
+
+AFFIRMED_POSTING = """About the job
+This is not a hybrid position, it is a remote role.
+No visa sponsorship, full-time position.
+No relocation required. The team is based in Lisbon.
+Not only is this a senior-level role, it also pays well.
+Apply no later than Friday for this 6-month contract position.
+Trabalho no modelo híbrido, sem necessidade de viagens.
+Residentes no Brasil.
+Não aceitamos PJ. Regime: CLT.
+We are hiring a Senior Data Engineer, no agencies please.
+"""
+
+
+class FieldCase(AppCase):
+    def ingest(self, description: str, title: str = "Backend Engineer") -> str:
+        _, trusted, _ = self.run_cli(
+            "ingest-text", "--company", "Globex", "--title", title, stdin=description
+        )
+        return str(trusted["job_id"])
+
+    def reason(self, job: str, name: str, value: str, quote: str) -> str | None:
+        item = {"value": value, "quote": quote}
+        _, result, _ = self.run_cli("extract", job, stdin=json.dumps({"fields": {name: item}}))
+        return result["rejected"][0]["reason"] if result["rejected"] else None
+
+    def check(self, cases: list, expected: str | None) -> None:
+        for case in cases:
+            posting, name, item, *title = case
+            job = self.ingest(FILLER + posting, *title)
+            fields = {name: item}
+            _, result, _ = self.run_cli("extract", job, stdin=json.dumps({"fields": fields}))
+            reason = result["rejected"][0]["reason"] if result["rejected"] else None
+            self.assertEqual(reason, expected, case)
+
+    @staticmethod
+    def usd(amount: int, quote: str, period: str = "year") -> dict:
+        return {"min": amount, "currency": "USD", "period": period, "quote": quote}
+
+
+class NegatedQuotes(FieldCase):
+    """A value the posting denies is not a value it states, in English or in Portuguese."""
+
+    def test_a_negated_value_is_refused(self) -> None:
+        job = self.ingest(NEGATED_POSTING)
+        cases = [
+            ("work_mode", "remote", "No remote work is offered"),
+            ("employment_type", "contract", "This is not a contract role"),
+            ("employment_type", "contract", "not a contract role"),
+            ("work_mode", "hybrid", "this is not a hybrid position"),
+            ("location", "Lisbon", "No relocation to Lisbon"),
+            ("location", "Berlin", "We do not have an office in Berlin"),
+            ("work_mode", "remote", "Home office is not available"),
+            ("employment_type", "part_time", "We don\u2019t offer part-time"),
+            ("employment_type", "temporary", "part-time or temporary positions"),
+            ("seniority", "senior", "We are not hiring a Senior Backend Engineer"),
+            ("employment_type", "internship", "This is not an internship"),
+            ("work_mode", "remote", "in-person rather than fully remote"),
+            ("work_mode", "remote", "A vaga não é remota"),
+            ("work_mode", "remote", "Sem trabalho remoto"),
+            ("work_mode", "hybrid", "Trabalho híbrido não é oferecido"),
+            ("employment_type", "contract", "Não é uma vaga PJ"),
+            ("employment_type", "internship", "Não é uma vaga de estágio"),
+            ("seniority", "senior", "Não buscamos uma pessoa sênior"),
+            ("location", "Curitiba", "Não temos escritório em Curitiba"),
+        ]
+        for name, value, quote in cases:
+            self.assertEqual(self.reason(job, name, value, quote), "value_negated", quote)
+        row = self.app.conn.execute(
+            "SELECT work_mode, seniority, employment_type, location FROM jobs"
+        ).fetchone()
+        self.assertEqual(tuple(row), (None, None, None, None))
+
+    def test_a_quote_cannot_leave_the_negation_out(self) -> None:
+        # The cue is read in the sentence of the posting, so a narrower quote changes nothing.
+        job = self.ingest(NEGATED_POSTING)
+        cases = [
+            ("work_mode", "remote", "remote work"),
+            ("employment_type", "contract", "contract role"),
+            ("work_mode", "hybrid", "hybrid position"),
+            ("location", "Lisbon", "relocation to Lisbon"),
+            ("location", "Berlin", "office in Berlin"),
+            ("seniority", "senior", "hiring a Senior Backend Engineer"),
+            ("employment_type", "internship", "internship"),
+            ("work_mode", "remote", "fully remote"),
+            ("work_mode", "remote", "trabalho remoto"),
+            ("work_mode", "hybrid", "Trabalho híbrido"),
+            ("employment_type", "contract", "vaga PJ"),
+            ("employment_type", "internship", "estágio"),
+            ("location", "Curitiba", "escritório em Curitiba"),
+        ]
+        for name, value, quote in cases:
+            self.assertEqual(self.reason(job, name, value, quote), "value_negated", quote)
+
+    def test_a_negation_about_something_else_refuses_nothing(self) -> None:
+        job = self.ingest(AFFIRMED_POSTING)
+        cases = [
+            ("work_mode", "remote", "it is a remote role"),
+            ("work_mode", "remote", "This is not a hybrid position, it is a remote role"),
+            ("employment_type", "full_time", "full-time position"),
+            ("location", "Lisbon", "The team is based in Lisbon"),
+            ("seniority", "senior", "this a senior-level role"),
+            ("employment_type", "contract", "this 6-month contract position"),
+            ("work_mode", "hybrid", "Trabalho no modelo híbrido"),
+            ("location", "Brasil", "Residentes no Brasil"),
+            ("employment_type", "full_time", "Regime: CLT"),
+            ("seniority", "senior", "We are hiring a Senior Data Engineer"),
+        ]
+        for name, value, quote in cases:
+            self.assertIsNone(self.reason(job, name, value, quote), quote)
+
+    def test_a_title_that_negates_the_value(self) -> None:
+        for title, name, value in [
+            ("Backend Engineer (Not Remote)", "work_mode", "remote"),
+            ("Backend Engineer - Non-Remote", "work_mode", "remote"),
+            ("Data Engineer, not a contract role", "employment_type", "contract"),
+        ]:
+            job = self.ingest(AFFIRMED_POSTING, title)
+            self.assertEqual(self.reason(job, name, value, title), "value_negated", title)
+
+
+SOMEONE_ELSE_POSTING = """About the company
+The CEO earns $500,000 per year.
+Our founders' salary is $1 per year.
+Your manager makes $250,000 annually.
+O CEO ganha R$ 90.000 por mês.
+O salário do presidente é R$ 80.000 por mês.
+We are hiring an assistant to the senior engineer.
+Reporting to the CTO, you will earn $150,000 per year.
+You will work with our executives. Salário: R$ 12.000/mês.
+"""
+
+
+class SomeoneElse(FieldCase):
+    """Pay and levels the posting states about another person are not the role's."""
+
+    def salary(self, job: str, quote: str, **item: object) -> str | None:
+        fields = {"salary": {"quote": quote, **item}}
+        _, result, _ = self.run_cli("extract", job, stdin=json.dumps({"fields": fields}))
+        return result["rejected"][0]["reason"] if result["rejected"] else None
+
+    def test_the_pay_of_someone_else_is_not_the_salary(self) -> None:
+        job = self.ingest(SOMEONE_ELSE_POSTING)
+        usd, brl = {"currency": "USD", "period": "year"}, {"currency": "BRL", "period": "month"}
+        cases = [
+            ("The CEO earns $500,000 per year", {"min": 500_000, **usd}),
+            # The narrower quote stands in the same sentence of the posting.
+            ("$500,000 per year", {"min": 500_000, **usd}),
+            ("salary is $1 per year", {"min": 1, **usd}),
+            ("$250,000 annually", {"min": 250_000, **usd}),
+            ("O CEO ganha R$ 90.000 por mês", {"min": 90_000, **brl}),
+            ("R$ 90.000 por mês", {"min": 90_000, **brl}),
+            ("salário do presidente é R$ 80.000 por mês", {"min": 80_000, **brl}),
+        ]
+        for quote, item in cases:
+            self.assertEqual(self.salary(job, quote, **item), "salary_of_someone_else", quote)
+        row = self.app.conn.execute("SELECT salary_min, salary_currency FROM jobs").fetchone()
+        self.assertEqual(tuple(row), (None, None))
+
+    def test_the_pay_of_the_role_next_to_someone_else_is_still_accepted(self) -> None:
+        job = self.ingest(SOMEONE_ELSE_POSTING)
+        self.assertIsNone(
+            self.salary(job, "you will earn $150,000 per year", min=150_000, currency="USD")
+        )
+        self.assertIsNone(
+            self.salary(job, "Salário: R$ 12.000/mês", min=12_000, currency="BRL", period="month")
+        )
+
+    def test_the_level_of_someone_else_is_not_the_seniority(self) -> None:
+        titles = [
+            ("Assistant to the Senior Director", "senior", "Assistant to the Senior Director"),
+            ("Assistant to the Senior Director", "director", "Assistant to the Senior Director"),
+            ("Assistant to the Senior Director", "senior", "Senior Director"),
+            ("Assistant to the Senior Director", "director", "Senior Director"),
+            ("Executive Assistant to the Managing Director", "director", "Managing Director"),
+            ("Analyst reporting to Senior Manager", "manager", "Senior Manager"),
+            ("Assistente da Diretora", "director", "Assistente da Diretora"),
+        ]
+        for title, value, quote in titles:
+            job = self.ingest(SOMEONE_ELSE_POSTING, title)
+            self.assertEqual(
+                self.reason(job, "seniority", value, quote), "value_not_stated", (title, value)
+            )
+        job = self.ingest(SOMEONE_ELSE_POSTING)
+        self.assertEqual(
+            self.reason(job, "seniority", "senior", "hiring an assistant to the senior engineer"),
+            "value_not_stated",
+        )
+
+    def test_the_level_of_the_role_is_still_accepted(self) -> None:
+        titles = [
+            ("Senior Director of Engineering", "senior"),
+            ("Senior Director of Engineering", "director"),
+            ("Senior Engineer, reporting to the CTO", "senior"),
+            ("Staff Engineer for the Platform team", "staff"),
+            ("Gerente de Engenharia", "manager"),
+        ]
+        for title, value in titles:
+            job = self.ingest(SOMEONE_ELSE_POSTING, title)
+            self.assertIsNone(self.reason(job, "seniority", value, title), (title, value))
+
+
+FILLER = "Globex builds internal tools for logistics teams across Europe and Latin America.\n\n"
+
+
+class ReviewOfTheNegationCheck(FieldCase):
+    """The findings of the review of the first negation check, one posting per case."""
+
+    def test_a_place_name_does_not_turn_the_english_no_off(self) -> None:
+        self.check([
+            ("No remote work in Rio de Janeiro.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No relocation to Rio de Janeiro.", "location",
+             {"value": "Rio de Janeiro", "quote": "relocation to Rio de Janeiro"}),
+            ("No hybrid work for the Banco do Brasil account.", "work_mode",
+             {"value": "hybrid", "quote": "hybrid work"}),
+            ("We offer no remote work in São Paulo.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+        ], "value_negated")  # fmt: skip
+        # The Portuguese "no" is told by the word next to it.
+        self.check([
+            ("Residentes no Rio de Janeiro.", "location",
+             {"value": "Rio de Janeiro", "quote": "Residentes no Rio de Janeiro"}),
+            ("Atuação presencial no nosso escritório.", "work_mode",
+             {"value": "onsite", "quote": "Atuação presencial"}),
+            ("Trabalho no modelo híbrido.", "work_mode",
+             {"value": "hybrid", "quote": "modelo híbrido"}),
+        ], None)  # fmt: skip
+
+    def test_a_role_introduced_with_for_keeps_its_level(self) -> None:
+        self.check([
+            ("We are looking for a Senior Engineer.", "seniority",
+             {"value": "senior", "quote": "looking for a Senior Engineer"}),
+            ("We are searching for a Senior Data Engineer.", "seniority",
+             {"value": "senior", "quote": "searching for a Senior Data Engineer"}),
+            ("This opening is for a senior-level role.", "seniority",
+             {"value": "senior", "quote": "senior-level role"}),
+        ], None)  # fmt: skip
+
+    def test_a_cue_on_the_line_above_is_seen(self) -> None:
+        self.check([
+            ("Please note that this position does not\noffer remote work.", "work_mode",
+             {"value": "remote", "quote": "offer remote work"}),
+            ("Remote work\nis not offered.", "work_mode",
+             {"value": "remote", "quote": "Remote work"}),
+            ("We do not offer:\n- remote work\n- relocation", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("What we don't offer\n- Remote work\n- Relocation", "work_mode",
+             {"value": "remote", "quote": "Remote work"}),
+            ("Não oferecemos:\n- trabalho remoto\n- vale-transporte", "work_mode",
+             {"value": "remote", "quote": "trabalho remoto"}),
+        ], "value_negated")  # fmt: skip
+        self.check([
+            ("The CEO earns\n$500,000 per year.", "salary",
+             self.usd(500_000, "$500,000 per year")),
+        ], "salary_of_someone_else")  # fmt: skip
+        self.check([
+            ("What we offer:\n- Remote work\n- No dress code", "work_mode",
+             {"value": "remote", "quote": "Remote work"}),
+            ("Benefits (no waiting period):\n- Fully remote\n- Health plan", "work_mode",
+             {"value": "remote", "quote": "Fully remote"}),
+            ("We do not micromanage.\nThis is a remote role.", "work_mode",
+             {"value": "remote", "quote": "This is a remote role"}),
+        ], None)  # fmt: skip
+
+    def test_every_place_the_quote_stands_at_is_read(self) -> None:
+        trend = (
+            "We love remote work as an industry trend. For this team, however, no remote "
+            "work is offered."
+        )
+        probation = "No remote work during probation. After probation, remote work is the default."
+        short = {"value": "remote", "quote": "remote work"}
+        # A quote that also stands in a negated sentence is refused, whichever comes first.
+        self.check([(trend, "work_mode", short), (probation, "work_mode", short)], "value_negated")
+        # The quote that names the sentence it means is accepted.
+        self.check([
+            (probation, "work_mode",
+             {"value": "remote", "quote": "After probation, remote work is the default"}),
+        ], None)  # fmt: skip
+
+    def test_a_negation_said_after_the_value(self) -> None:
+        self.check([
+            ("Remote work: not available", "work_mode",
+             {"value": "remote", "quote": "Remote work"}),
+            ("Remote work - not available", "work_mode",
+             {"value": "remote", "quote": "Remote work"}),
+            ("Remote role: No", "work_mode", {"value": "remote", "quote": "Remote role"}),
+            ("Is this a remote role? No.", "work_mode",
+             {"value": "remote", "quote": "this a remote role"}),
+            ("Remote work is not something we offer.", "work_mode",
+             {"value": "remote", "quote": "Remote work"}),
+            ("Candidates in Brazil are not eligible.", "location",
+             {"value": "Brazil", "quote": "Candidates in Brazil"}),
+        ], "value_negated")  # fmt: skip
+
+    def test_punctuation_does_not_hide_the_cue(self) -> None:
+        self.check([
+            (posting, "work_mode", {"value": "remote", "quote": "remote role"})
+            for posting in (
+                "This is not a U.S. remote role.",
+                "This is not a (fully) remote role.",
+                "This isn´t a remote role.",
+                "This isn`t a remote role.",
+            )
+        ], "value_negated")  # fmt: skip
+        self.check([
+            ("This is a remote role in the U.S. No relocation.", "work_mode",
+             {"value": "remote", "quote": "This is a remote role"}),
+        ], None)  # fmt: skip
+
+    def test_more_pay_that_is_not_the_pay_of_the_role(self) -> None:
+        quote = "$500,000 per year"
+        self.check([
+            ("Our CEO, Jane, earns $500,000 per year.", "salary", self.usd(500_000, quote)),
+            ("The CEO (Jane Doe) earns $500,000 per year.", "salary", self.usd(500_000, quote)),
+            ("The CEO of the company currently earns about $500,000 per year.", "salary",
+             self.usd(500_000, quote)),
+            ("Our interns earn $20 per hour.", "salary", self.usd(20, "$20 per hour", "hour")),
+        ], "salary_of_someone_else")  # fmt: skip
+        self.check([
+            ("We do not pay $150,000 per year.", "salary",
+             self.usd(150_000, "$150,000 per year")),
+        ], "value_negated")  # fmt: skip
+
+    def test_a_posting_for_that_job_states_its_own_pay(self) -> None:
+        self.check([
+            ("The VP of Engineering salary is $300,000 per year.", "salary",
+             self.usd(300_000, "salary is $300,000 per year"), "VP of Engineering"),
+            ("Executive Assistant salary: $80,000 per year.", "salary",
+             self.usd(80_000, "salary: $80,000 per year"), "Executive Assistant"),
+            ("Our interns earn $20 per hour.", "salary",
+             self.usd(20, "$20 per hour", "hour"), "Software Engineer Intern"),
+            ("No bonus, but salary is $150,000 per year.", "salary",
+             self.usd(150_000, "salary is $150,000 per year")),
+        ], None)  # fmt: skip
+
+    def test_everyday_wording_that_negates_something_else(self) -> None:
+        self.check([
+            ("This is a non-exempt full-time position.", "employment_type",
+             {"value": "full_time", "quote": "full-time position"}),
+            ("This is a non-technical remote role.", "work_mode",
+             {"value": "remote", "quote": "remote role"}),
+            ("We need an SEM specialist for this remote role.", "work_mode",
+             {"value": "remote", "quote": "remote role"}),
+            ("This role is remote and relocation is not offered.", "work_mode",
+             {"value": "remote", "quote": "This role is remote"}),
+        ], None)  # fmt: skip
+
+
+class SecondReviewOfTheNegationCheck(FieldCase):
+    """The findings of the second review, one posting per case."""
+
+    def test_no_keeps_its_scope_past_a_verb(self) -> None:
+        self.check([
+            ("No employee is permitted to work remotely.", "work_mode",
+             {"value": "remote", "quote": "work remotely"}),
+            ("No one on this team is working remotely.", "work_mode",
+             {"value": "remote", "quote": "working remotely"}),
+            ("No exceptions are made for remote work.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No position at Acme is fully remote.", "work_mode",
+             {"value": "remote", "quote": "fully remote"}),
+            ("No version of this job is a contract role.", "employment_type",
+             {"value": "contract", "quote": "contract role"}),
+            ("No office is located in Berlin.", "location",
+             {"value": "Berlin", "quote": "located in Berlin"}),
+        ], "value_negated")  # fmt: skip
+
+    def test_the_portuguese_no_is_not_a_negation(self) -> None:
+        self.check([
+            ("Venha crescer no Nubank em uma vaga remota.", "work_mode",
+             {"value": "remote", "quote": "vaga remota"}),
+            ("Inscreva-se no site para esta vaga remota.", "work_mode",
+             {"value": "remote", "quote": "vaga remota"}),
+            ("Experiência no desenvolvimento de APIs em regime CLT.", "employment_type",
+             {"value": "full_time", "quote": "regime CLT"}),
+            ("Foco no cliente e trabalho remoto.", "work_mode",
+             {"value": "remote", "quote": "trabalho remoto"}),
+        ], None)  # fmt: skip
+        # Portuguese negates with "não", "sem" and "nenhum", whatever else the sentence says.
+        self.check([
+            ("Não temos nenhuma vaga remota no Nubank.", "work_mode",
+             {"value": "remote", "quote": "vaga remota"}),
+            ("Atuação no escritório, sem trabalho remoto.", "work_mode",
+             {"value": "remote", "quote": "trabalho remoto"}),
+        ], "value_negated")  # fmt: skip
+
+    def test_more_shapes_of_a_list_under_a_negated_header(self) -> None:
+        self.check([
+            ("We do not offer:\n1. remote work\n2. relocation", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("We do not offer:\n– remote work\n– relocation", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("We do not offer:\nRemote work", "work_mode",
+             {"value": "remote", "quote": "Remote work"}),
+            ("We do not offer:\n- relocation\n  assistance\n- remote work", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("Remote role:\nNo", "work_mode", {"value": "remote", "quote": "Remote role"}),
+        ], "value_negated")  # fmt: skip
+        self.check([
+            ("Work model:\nRemote role", "work_mode", {"value": "remote", "quote": "Remote role"}),
+            ("Work model\n1. Remote\n2. Brazil", "work_mode", {"value": "remote", "quote": "Remote"}),
+        ], None)  # fmt: skip
+
+    def test_a_title_that_only_mentions_the_person_is_not_that_job(self) -> None:
+        quote = "$500,000 per year"
+        self.check([
+            ("The CEO earns $500,000 per year.", "salary", self.usd(500_000, quote),
+             "Executive Assistant to the CEO"),
+            ("Our executives earn $500,000 per year.", "salary", self.usd(500_000, quote),
+             "Account Executive"),
+        ], "salary_of_someone_else")  # fmt: skip
+        self.check([
+            ("The Senior VP of Sales salary is $300,000 per year.", "salary",
+             self.usd(300_000, "salary is $300,000 per year"), "Senior VP of Sales"),
+        ], None)  # fmt: skip
+
+    def test_pay_of_the_role_next_to_other_wording(self) -> None:
+        self.check([
+            ("Salary $150,000 per year and our benefits make this a great package.", "salary",
+             self.usd(150_000, "Salary $150,000 per year")),
+            ("Work directly with the CEO and earn $150,000 per year.", "salary",
+             self.usd(150_000, "$150,000 per year")),
+            ("Salary is not less than $150,000 per year.", "salary",
+             self.usd(150_000, "Salary is not less than $150,000 per year")),
+        ], None)  # fmt: skip
+
+    def test_refused_on_the_careful_side(self) -> None:
+        # Valid values the check gives up: a lower-case line under an unpunctuated one reads
+        # as the rest of its sentence, and "U.S." is not taken for a sentence end.
+        self.check([
+            ("No agencies please\nfully remote", "work_mode",
+             {"value": "remote", "quote": "fully remote"}),
+            ("No relocation to the U.S. Fully remote.", "work_mode",
+             {"value": "remote", "quote": "Fully remote"}),
+        ], "value_negated")  # fmt: skip
+
+
+class ThirdReviewOfTheNegationCheck(FieldCase):
+    """The findings of the third review, one posting per case."""
+
+    def test_no_scopes_its_whole_window(self) -> None:
+        self.check([
+            ("No option is available for remote work.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No exceptions are available for remote work.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No accommodation is provided for remote work.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No flexibility is offered in hybrid work.", "work_mode",
+             {"value": "hybrid", "quote": "hybrid work"}),
+            ("No conversion is offered to a contract role.", "employment_type",
+             {"value": "contract", "quote": "contract role"}),
+            ("No path is offered to a full-time position.", "employment_type",
+             {"value": "full_time", "quote": "full-time position"}),
+            ("No budget is available for relocation to Lisbon.", "location",
+             {"value": "Lisbon", "quote": "relocation to Lisbon"}),
+            ("No support is offered to candidates in Brazil.", "location",
+             {"value": "Brazil", "quote": "candidates in Brazil"}),
+        ], "value_negated")  # fmt: skip
+
+    def test_deliberately_refused_no_about_something_else(self) -> None:
+        # Valid values given up on purpose: a "no" that denies another thing of the same
+        # clause cannot be told from one that denies the value, and not published is better
+        # than wrong.
+        self.check([
+            ("No visa sponsorship is available for this full-time position.", "employment_type",
+             {"value": "full_time", "quote": "full-time position"}),
+            ("No degree is required for this remote role.", "work_mode",
+             {"value": "remote", "quote": "remote role"}),
+            ("No office is located in Berlin.", "location",
+             {"value": "Berlin", "quote": "located in Berlin"}),
+        ], "value_negated")  # fmt: skip
+
+    def test_no_before_an_english_value_word_is_english(self) -> None:
+        self.check([
+            ("No remote work; vaga presencial.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No remote work (100% presencial).", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No remote work - presencial in São Paulo.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No remote work for the Cliente account.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No remote work at Nossa Caixa.", "work_mode",
+             {"value": "remote", "quote": "remote work"}),
+            ("No hybrid work at Modelo Brewing.", "work_mode",
+             {"value": "hybrid", "quote": "hybrid work"}),
+            ("No relocation to Lisbon for the Equipe Alfa team.", "location",
+             {"value": "Lisbon", "quote": "relocation to Lisbon"}),
+        ], "value_negated")  # fmt: skip
+        # The other half of the bilingual line is still read.
+        self.check([
+            ("No remote work; vaga presencial.", "work_mode",
+             {"value": "onsite", "quote": "vaga presencial"}),
+        ], None)  # fmt: skip
+
+    def test_every_plain_line_under_a_negated_header(self) -> None:
+        posting = "We do not offer:\nRemote work\nHybrid work"
+        self.check([
+            (posting, "work_mode", {"value": "remote", "quote": "Remote work"}),
+            (posting, "work_mode", {"value": "hybrid", "quote": "Hybrid work"}),
+        ], "value_negated")  # fmt: skip
+        self.check([
+            ("We do not offer:\nRelocation\n\nThis is a remote role.", "work_mode",
+             {"value": "remote", "quote": "This is a remote role"}),
+        ], None)  # fmt: skip
+
+    def test_more_portuguese_sentences_with_no(self) -> None:
+        self.check([
+            ("Oportunidade no segmento financeiro com contratação PJ.", "employment_type",
+             {"value": "contract", "quote": "contratação PJ"}),
+            ("Projeto no segmento de saúde com regime CLT.", "employment_type",
+             {"value": "full_time", "quote": "regime CLT"}),
+        ], None)  # fmt: skip
+
+
 class ProfileAndMatch(ExtractCase):
     def sync(self) -> dict:
         code, trusted, _ = self.run_cli("sync-profile")
