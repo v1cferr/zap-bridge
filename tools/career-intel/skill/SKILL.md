@@ -173,7 +173,9 @@ career-intel trends --months <n> --owner-chat
      the period attached to the amount ("R$ 12.000/mês"). A bonus, a stipend, equity, an
      allowance or any other benefit is **not** the salary: if the posting publishes only
      those, the salary is not published. Leave such words out of the quote, or it is refused.
-     `min` is the first amount of the range and `max` the last. `period` (hour, day, week,
+     `min` is the first amount of the range and `max` the last. A range that repeats its
+     period on both ends ("$150,000.00/yr - $200,000.00/yr", as LinkedIn writes it) is one
+     salary; quote both ends. `period` (hour, day, week,
      month, year) only if the same quote states it.
    - Requirements: `kind` is `required`, `nice_to_have` or `technology` (a tool merely named).
      Text the posting marks as optional ("a plus", "nice to have", "diferencial") cannot be

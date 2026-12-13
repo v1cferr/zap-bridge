@@ -904,6 +904,45 @@ def read_amount(digits: str, suffix: str | None = None) -> float | None:
     return float(text) * scale
 
 
+# A range whose two ends each carry the period: "$150,000.00/yr - $200,000.00/yr",
+# "R$ 8.000,00/mês - R$ 12.000,00/mês". Fewer joiners than a plain range: "and", "a" and
+# "e" between two complete rates read as two rates, not one.
+_PERIODIC_JOIN = re.compile(r"\s?(?:-|–|—|to|ate)\s?")
+_PERIOD_UNIT = {
+    "year": ("year", "yr", "annum", "annually", "yearly", "ano", "anual", "anuais"),
+    "month": ("month", "mo", "monthly", "mes", "mensal", "mensais"),
+    "week": ("week", "wk", "weekly", "semana"),
+    "day": ("day", "dia"),
+    "hour": ("hour", "hr", "h", "hourly", "hora"),
+}
+_UNIT_OF = {word: unit for unit, words in _PERIOD_UNIT.items() for word in words}
+
+
+def _attached_period(folded: str) -> tuple[str, int] | None:
+    """(unit, length) of the pay period that opens a folded text, if one does."""
+    m = _PAY_PERIOD.match(folded)
+    if not m:
+        return None
+    unit = _UNIT_OF.get(re.split(r"[/\s]+", m.group().strip())[-1])
+    return (unit, m.end()) if unit else None
+
+
+def _periodic_range(quote: str, previous: dict, amount: dict) -> bool:
+    """Whether two amounts are the ends of one range that states its period on both.
+
+    Both periods must be the same unit and the currency marks must not disagree, so
+    "$60/hr - $120,000/yr" and "$5,000/mo - R$ 8.000/mês" stay two amounts.
+    """
+    gap = _fold(quote[previous["end"] : amount["start"]])
+    first = _attached_period(gap)
+    if not first or not _PERIODIC_JOIN.fullmatch(gap[first[1] :]):
+        return False
+    second = _attached_period(_fold(quote[amount["end"] :]))
+    if not second or second[0] != first[0]:
+        return False
+    return all(a & b for a in previous["marks"] for b in amount["marks"])
+
+
 def _money_groups(quote: str) -> list[dict] | None:
     """Currency-marked amounts of a quote, a range counting as one. None if unreadable."""
     amounts = []
@@ -921,7 +960,10 @@ def _money_groups(quote: str) -> list[dict] | None:
     groups: list[list[dict]] = []
     for amount in amounts:
         previous = groups[-1][-1] if groups else None
-        if previous and _RANGE.fullmatch(quote[previous["end"] : amount["start"]]):
+        if previous and (
+            _RANGE.fullmatch(quote[previous["end"] : amount["start"]])
+            or (len(groups[-1]) == 1 and _periodic_range(quote, previous, amount))
+        ):
             groups[-1].append(amount)
         else:
             groups.append([amount])

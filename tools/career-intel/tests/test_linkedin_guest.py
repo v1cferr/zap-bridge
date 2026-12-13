@@ -296,6 +296,14 @@ class Resolve(GuestCase):
                 # The page says Mid-Senior level: nothing in it states director.
                 "seniority": {"value": "director", "quote": "Seniority level: Mid-Senior level"},
                 "location": {"value": "Lisbon", "quote": "based in Lisbon"},
+                # LinkedIn's salary line repeats the period on both ends of the range.
+                "salary": {
+                    "min": 150000,
+                    "max": 200000,
+                    "currency": "USD",
+                    "period": "year",
+                    "quote": "Salary: $150,000.00/yr - $200,000.00/yr",
+                },
             },
             "requirements": [
                 {"kind": "technology", "skill": "rag", "quote": "ship RAG pipelines in Python"},
@@ -307,6 +315,9 @@ class Resolve(GuestCase):
         self.assertEqual(len(result["rejected"]), 3)
         _, shown, _ = self.run_cli("show", str(stored["job_id"]), "--no-text")
         self.assertEqual(shown["work_mode"], "remote")
+        self.assertEqual(
+            shown["salary"], {"min": 150000.0, "max": 200000.0, "currency": "USD", "period": "year"}
+        )
         self.assertIsNone(shown["seniority"])
         self.assertEqual(shown["requirements_stored"], 1)
 

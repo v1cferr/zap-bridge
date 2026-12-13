@@ -197,9 +197,8 @@ When it is on:
   level`, `Industries`) and the salary line, when the page has one, are appended to the stored
   text under the header `Listed on the LinkedIn page:`, verbatim, so `extract` can quote them
   and the verifier decides. A field the page lacks is not published. LinkedIn's seniority
-  scale (`Mid-Senior level`, `Associate`) is not mapped to this tool's, and its usual salary
-  line repeats the period on both ends (`$150,000.00/yr - $200,000.00/yr`), which the verifier
-  currently refuses as two amounts: such a salary stays not published.
+  scale (`Mid-Senior level`, `Associate`) is not mapped to this tool's: seniority comes from
+  the job title or stays not published.
 - **Everything else stays refused.** LinkedIn search, profiles, company pages and JobSpy's
   LinkedIn backend are unreachable with the switch on or off, and `linkedin_refused` is still
   the answer to any other fetch of a LinkedIn host.
@@ -239,7 +238,11 @@ posting's title or description (at least four characters, unless it is a whole l
   benefit, a cost, funding, revenue or headcount is refused, so `Annual bonus of $10,000` and
   `burn rate is $2M per year` are not salaries. A number has one reading, set by its
   separators (`150,000` is one hundred and fifty thousand, never 150). `min` is the first
-  amount, `max` the last, and the period must be stated in the same quote. An amount the
+  amount, `max` the last, and the period must be stated in the same quote. A range may repeat
+  its period on both ends (`$150,000.00/yr - $200,000.00/yr`, `R$ 8.000,00/mês - R$
+  12.000,00/mês`, `$60/hr - $80/hr`): it is one salary when both ends state the same period in
+  the same currency and are joined by `-`, `–`, `to` or `até`. Two periods, two currencies or
+  any other joiner (`$60/hr and $80/hr`) are two amounts, and the quote is refused. An amount the
   posting states as what someone else is paid (`The CEO earns $500,000 per year`, `our interns
   earn $20 per hour`) is refused as `salary_of_someone_else`, unless the title of the posting is
   that very job (`VP of Engineering`, not `Executive Assistant to the CEO`).
