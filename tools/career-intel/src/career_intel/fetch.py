@@ -370,12 +370,15 @@ class LinkedInGuest:
             if status in LINKEDIN_BLOCK_STATUSES:
                 answer = self._block(f"http {status}", status)
             elif status in (301, 302, 303, 307, 308):
-                target = urljoin(current, headers.get("location") or "")
+                location = headers.get("location") or ""
+                target = urljoin(current, location) if location else ""
                 if policy.is_linkedin_job_url(target, job_id):
                     current = target
                     continue
                 wall = policy.is_linkedin_authwall(target)
-                answer = self._block("authwall redirect" if wall else "redirect off the job", status)
+                answer = self._block(
+                    "authwall redirect" if wall else "redirect off the job", status
+                )
             elif status == 200:
                 self._remember(url, current, 200, body, LINKEDIN_KEEP_S)
                 answer = GuestAnswer("ok")
@@ -447,11 +450,14 @@ class LinkedInGuest:
             return answer
         found = None
         if status in (301, 302, 303, 307, 308):
-            target = urls.classify(urljoin(url, headers.get("location") or ""))
-            if target.kind == "linkedin" and target.job_id:
+            location = headers.get("location") or ""
+            target = urls.classify(urljoin(url, location)) if location else None
+            if target and target.kind == "linkedin" and target.job_id:
                 found = target.job_id
         if found:
             self._remember(url, policy.linkedin_view_url(found), 301, None, LINKEDIN_KEEP_S)
         elif status < 500:
             self._remember(url, url, 404, None, self.config.negative_ttl_s)
-        return GuestAnswer("ok" if found else "no_job", job_id=found, requests=1, http_status=status)
+        return GuestAnswer(
+            "ok" if found else "no_job", job_id=found, requests=1, http_status=status
+        )

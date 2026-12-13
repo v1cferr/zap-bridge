@@ -235,7 +235,8 @@ def _migrate_2_to_3(conn: sqlite3.Connection) -> None:
     """
     statements = [s.strip() for s in SCHEMA.split(";\n") if s.strip()]
     create = next(s for s in statements if s.startswith("CREATE TABLE jobs "))
-    after = [s for s in statements if s.startswith(("CREATE INDEX jobs_", "CREATE VIEW "))]
+    # A statement may open with a comment line, so these are searched, not prefix-matched.
+    after = [s for s in statements if "CREATE INDEX jobs_" in s or "CREATE VIEW " in s]
     columns = ", ".join(r["name"] for r in conn.execute("PRAGMA table_info(jobs)"))
     views = [r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'view'")]
     conn.execute("PRAGMA foreign_keys = OFF")

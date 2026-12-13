@@ -24,9 +24,10 @@ from .. import policy
 from ..model import Posting, norm_employment_type
 from ..textutil import collapse, html_to_text
 
-_VOID = frozenset(
-    "area base br col embed hr img input link meta param source track wbr".split()
-)  # fmt: skip
+_VOID = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
+    "source", "track", "wbr",
+})  # fmt: skip
 
 # field -> class tokens that mark its element. The first element found wins.
 _SELECTORS = {
@@ -38,6 +39,7 @@ _SELECTORS = {
     "criteria_label": ("description__job-criteria-subheader",),
     "criteria_value": ("description__job-criteria-text",),
 }
+_SKIP = frozenset({"script", "style", "noscript", "template"})
 _LOCATION_CLASS = "topcard__flavor--bullet"
 _REPEATED = ("flavor", "criteria_label", "criteria_value")
 
@@ -136,8 +138,13 @@ class _Page(HTMLParser):
         self.active = still
 
     def handle_data(self, data: str) -> None:
+        hidden = any(tag in _SKIP for tag in self.open)
         for capture in self.active:
-            capture.parts.append(html.escape(data, quote=False) if capture.keep_html else data)
+            if capture.keep_html:
+                # Kept with its tags: html_to_text drops scripts and styles itself.
+                capture.parts.append(html.escape(data, quote=False))
+            elif not hidden:
+                capture.parts.append(data)
 
     def handle_comment(self, data: str) -> None:
         if self._in_apply and self.apply_comment is None:
@@ -246,8 +253,11 @@ def to_posting(job_id: str, page: GuestPage) -> Posting:
         employment_type=norm_employment_type(page.criterion("Employment type")),
         provenance="linkedin_guest",
         raw={
-            "title": page.title, "company": page.company, "location": page.location,
-            "salary": page.salary, "apply_url": page.apply_url,
+            "title": page.title,
+            "company": page.company,
+            "location": page.location,
+            "salary": page.salary,
+            "apply_url": page.apply_url,
             "criteria": [list(c) for c in page.criteria],
         },  # fmt: skip
     )
