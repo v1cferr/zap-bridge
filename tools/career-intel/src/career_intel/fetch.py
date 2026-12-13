@@ -16,7 +16,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from . import __version__, policy, urls
 from .config import Config
@@ -240,6 +240,22 @@ class GuestAnswer:
     cooldown_until: float | None = None
 
 
+def _join(base: str, location: str | None) -> str | None:
+    """A redirect target; "" when there is none, None when the header cannot be read.
+
+    Location is the remote side's text, and urljoin raises on some of it ("https://[x"); a
+    port that is not a number ("host:abc") only raises when it is read, so it is read here.
+    """
+    if not location:
+        return ""
+    try:
+        target = urljoin(base, location)
+        urlsplit(target).port  # noqa: B018
+        return target
+    except ValueError:
+        return None
+
+
 class LinkedInGuest:
     """Logged-out reading of single LinkedIn job postings, kept deliberately slow.
 
@@ -394,12 +410,12 @@ class LinkedInGuest:
             if status in LINKEDIN_BLOCK_STATUSES:
                 answer = self._block(f"http {status}", status, headers)
             elif status in (301, 302, 303, 307, 308):
-                location = headers.get("location") or ""
-                target = urljoin(current, location) if location else ""
-                if policy.is_linkedin_job_url(target, job_id):
+                target = _join(current, headers.get("location"))
+                # A redirect to the address just asked is not a step towards the posting.
+                if target != current and policy.is_linkedin_job_url(target or "", job_id):
                     current = target
                     continue
-                wall = policy.is_linkedin_authwall(target)
+                wall = policy.is_linkedin_authwall(target or "")
                 answer = self._block(
                     "authwall redirect" if wall else "redirect off the job", status, headers
                 )
@@ -482,14 +498,15 @@ class LinkedInGuest:
             status, headers, _ = self._send(url)
         except UpstreamError:
             return GuestAnswer("network_error", requests=1)
-        location = headers.get("location") or ""
-        redirect = urljoin(url, location) if location else ""
+        redirect = _join(url, headers.get("location"))
         answer = None
         if status in LINKEDIN_BLOCK_STATUSES:
             answer = self._block(f"http {status} on a short link", status, headers)
         elif status in (301, 302, 303, 307, 308):
-            if policy.is_linkedin_authwall(redirect):
+            if policy.is_linkedin_authwall(redirect or ""):
                 answer = self._block("authwall redirect on a short link", status, headers)
+            elif redirect is None:
+                answer = self._block("unreadable redirect on a short link", status, headers)
         elif status not in (200, 404, 410):
             answer = self._block(
                 f"http {status} on a short link", status, headers, "upstream_error"
@@ -497,7 +514,7 @@ class LinkedInGuest:
         if answer:
             answer.requests = 1
             return answer
-        target = urls.classify(redirect) if redirect else None
+        target = urls.classify(redirect) if redirect else None  # classify never raises
         found = target.job_id if target and target.kind == "linkedin" else None
         if found:
             self._remember(url, policy.linkedin_view_url(found), 301, None, LINKEDIN_KEEP_S)

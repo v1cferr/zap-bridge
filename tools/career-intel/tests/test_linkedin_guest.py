@@ -589,6 +589,29 @@ class Limits(GuestCase):
                 _, trusted, _ = self.run_cli("resolve", LINK)
                 self.blocked(trusted)
 
+    def test_a_location_that_cannot_be_read_is_a_block_not_a_crash(self) -> None:
+        short = "https://lnkd.in/dAbCdEf"
+        for location in ("https://[x", "https://www.linkedin.com:abc/jobs/view/" + JOB, "\x00",
+                         "https://www.linkedin.com/jobs/view/" + "9" * 30):  # fmt: skip
+            with self.subTest(location=location):
+                self.setUp()
+                self.transport.routes[GUEST] = (302, {"location": location}, "")
+                code, trusted, _ = self.run_cli("resolve", LINK)
+                self.assertEqual(code, 0)
+                self.blocked(trusted)
+                # Asked again, it answers from the cooldown: no second request.
+                code, again, _ = self.run_cli("resolve", LINK)
+                self.assertEqual((code, again["linkedin_guest"]["outcome"]), (0, "cooldown"))
+                self.assertEqual(self.linkedin_calls(), [GUEST])
+        for location in ("https://[x", "https://www.linkedin.com:abc/jobs/view/" + JOB):
+            with self.subTest(short=location):
+                self.setUp()
+                self.transport.routes[short] = (302, {"location": location}, "")
+                code, trusted, _ = self.run_cli("resolve", short)
+                self.assertEqual((code, trusted["linkedin_guest"]["outcome"]), (0, "blocked"))
+                self.assertTrue(self.state()["cooldown_until"])
+                self.assertEqual(self.linkedin_calls(), [short])
+
     def test_a_login_wall_served_as_200_is_a_block_and_is_not_cached(self) -> None:
         self.transport.routes[GUEST] = fixture("linkedin_authwall.html")
         _, trusted, _ = self.run_cli("resolve", LINK)
