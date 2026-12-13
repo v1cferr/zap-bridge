@@ -176,6 +176,253 @@ class Grounding(ExtractCase):
             self.assertEqual(self.reasons(result)["salary"], expected, salary)
         self.assertIsNone(self.job_row()["salary_currency"])
 
+    def test_a_range_that_repeats_its_period_is_one_salary(self) -> None:
+        lines = [
+            "Salary: $150,000.00/yr - $200,000.00/yr",
+            "Faixa: R$ 8.000,00/mês - R$ 12.000,00/mês",
+            "Rate: $60/hr - $80/hr",
+            "Pay: $70 per hour to $90 per hour",
+            "Remuneração: R$ 9.000 por mês até R$ 11.000 por mês",
+            "Range: US$ 5,000/month – US$ 7,000/mo",
+            # Each of these stays two amounts.
+            "Mixed: $65/hr - $120,000/yr",
+            "Currencies: $5,500/mo - R$ 8.500/mês",
+            "Listed: $71/hr and $91/hr",
+            "Open: $72/hr - $92",
+            "Apart: $73/hr, then $93/hr",
+            "Three: $50/hr - $55/hr - $58/hr",
+            "Extra: $100,000/yr - $130,000/yr plus $10,000/yr bonus",
+            "Leader: the CEO earns $400,000/yr - $500,000/yr",
+            "Denied: we do not pay $300,000/yr - $350,000/yr",
+        ]
+        code, trusted, _ = self.run_cli(
+            "ingest-text", "--company", "Acme", "--title", "Data Engineer",
+            stdin="We are hiring a data engineer for our platform team.\n" + "\n".join(lines),
+        )  # fmt: skip
+        self.assertEqual(code, 0)
+        self.job = str(trusted["job_id"])
+
+        def salary(quote: str, low: float, high: float, currency: str, period: str) -> dict:
+            return self.extract({"fields": {"salary": {
+                "min": low, "max": high, "currency": currency, "period": period, "quote": quote,
+            }}})  # fmt: skip
+
+        accepted = [
+            ("Salary: $150,000.00/yr - $200,000.00/yr", 150000, 200000, "USD", "year"),
+            ("$150,000.00/yr - $200,000.00/yr", 150000, 200000, "USD", "year"),
+            ("R$ 8.000,00/mês - R$ 12.000,00/mês", 8000, 12000, "BRL", "month"),
+            ("$60/hr - $80/hr", 60, 80, "USD", "hour"),
+            ("$70 per hour to $90 per hour", 70, 90, "USD", "hour"),
+            ("R$ 9.000 por mês até R$ 11.000 por mês", 9000, 11000, "BRL", "month"),
+            ("US$ 5,000/month – US$ 7,000/mo", 5000, 7000, "USD", "month"),
+        ]
+        for quote, low, high, currency, period in accepted:
+            result = salary(quote, low, high, currency, period)
+            self.assertEqual(result["rejected"], [], quote)
+            row = self.job_row()
+            self.assertEqual(
+                (row["salary_min"], row["salary_max"], row["salary_currency"],
+                 row["salary_period"]),
+                (low, high, currency, period), quote,
+            )  # fmt: skip
+
+        refused = [
+            # Min is the first amount and max the last, in the stated currency and period.
+            ("$60/hr - $80/hr", 80, 60, "USD", "hour", "salary_min_above_max"),
+            ("$60/hr - $80/hr", 60, 90, "USD", "hour", "salary_amount_mismatch"),
+            ("$60/hr - $80/hr", 60, 80, "BRL", "hour", "salary_currency_mismatch"),
+            ("$60/hr - $80/hr", 60, 80, "USD", "year", "salary_period_not_stated"),
+            # Two periods, two currencies, or anything but a range joiner: two amounts.
+            ("$65/hr - $120,000/yr", 65, 120000, "USD", "hour", "salary_several_amounts"),
+            ("$5,500/mo - R$ 8.500/mês", 5500, 8500, "USD", "month", "salary_several_amounts"),
+            ("$71/hr and $91/hr", 71, 91, "USD", "hour", "salary_several_amounts"),
+            ("$72/hr - $92", 72, 92, "USD", "hour", "salary_several_amounts"),
+            ("$73/hr, then $93/hr", 73, 93, "USD", "hour", "salary_several_amounts"),
+            ("$50/hr - $55/hr - $58/hr", 50, 58, "USD", "hour", "salary_several_amounts"),
+            # Everything that was refused before still is.
+            ("$100,000/yr - $130,000/yr plus $10,000/yr bonus", 100000, 130000, "USD", "year",
+             "salary_several_amounts"),
+            ("$400,000/yr - $500,000/yr", 400000, 500000, "USD", "year",
+             "salary_of_someone_else"),
+            ("$300,000/yr - $350,000/yr", 300000, 350000, "USD", "year", "value_negated"),
+        ]  # fmt: skip
+        self.extract({"fields": {}})
+        for quote, low, high, currency, period, reason in refused:
+            result = salary(quote, low, high, currency, period)
+            self.assertEqual(self.reasons(result).get("salary"), reason, quote)
+            self.assertIsNone(self.job_row()["salary_currency"], quote)
+
+    def test_a_periodic_range_with_a_benefit_is_still_not_the_salary(self) -> None:
+        text = (
+            "We are hiring a data engineer for our platform team.\n"
+            "Annual bonus: $10,000/yr - $20,000/yr\n"
+            "Equity worth $40,000/yr - $60,000/yr\n"
+            "Learning stipend: $100/mo - $200/mo\n"
+        )
+        code, trusted, _ = self.run_cli(
+            "ingest-text", "--company", "Acme", "--title", "Data Engineer", stdin=text
+        )
+        self.job = str(trusted["job_id"])
+        for quote, low, high, period in (
+            ("Annual bonus: $10,000/yr - $20,000/yr", 10000, 20000, "year"),
+            ("Equity worth $40,000/yr - $60,000/yr", 40000, 60000, "year"),
+            ("Learning stipend: $100/mo - $200/mo", 100, 200, "month"),
+        ):
+            result = self.extract({"fields": {"salary": {
+                "min": low, "max": high, "currency": "USD", "period": period, "quote": quote,
+            }}})  # fmt: skip
+            self.assertEqual(self.reasons(result)["salary"], "salary_not_pay", quote)
+
+    def test_a_narrow_quote_does_not_turn_a_benefit_into_the_salary(self) -> None:
+        lines = [
+            "Annual bonus: $10,000/yr - $20,000/yr",
+            "Signing bonus: $12,345/yr",
+            "Annual bonus: $11,000 - $21,000/yr",
+            "Equity grant of $41,000 - $61,000 per year",
+            "Travel reimbursed at $50/day - $70/day",
+            "Tuition: $1,000/yr - $2,000/yr",
+            "Commission: $2,000/mo - $4,000/mo",
+            "You get $3,000/yr learning stipend",
+            "We pay $4,000/yr (wellness allowance)",
+            "Perks:\n- $500/mo\n- $90/mo for the gym",
+            "Rates by level:\n- Junior $41/hr\n- $82/hr Senior",
+            "Pay in Canada: $5,100/mo - $6,100/mo CAD",
+            # Pay of the role, with other things named in the same sentence.
+            "No bonus, but the salary is $7,000/mo",
+            "Salary: $8,000/mo and our benefits are generous",
+            "Base salary $101,000/yr - $131,000/yr plus a $10,000/yr bonus",
+            "What we offer:\n- Salary: $9,500/mo\n- Equity",
+        ]
+        code, trusted, _ = self.run_cli(
+            "ingest-text", "--company", "Acme", "--title", "Data Engineer",
+            stdin="We are hiring a data engineer for our platform team.\n\n" + "\n\n".join(lines),
+        )  # fmt: skip
+        self.assertEqual(code, 0)
+        self.job = str(trusted["job_id"])
+
+        def reason(quote: str, low: float, high: float, period: str, currency: str = "USD"):  # noqa: ANN202
+            result = self.extract({"fields": {"salary": {
+                "min": low, "max": high, "currency": currency, "period": period, "quote": quote,
+            }}})  # fmt: skip
+            self.extract({"fields": {}})
+            return self.reasons(result).get("salary")
+
+        refused = [
+            ("$10,000/yr - $20,000/yr", 10000, 20000, "year", "salary_not_pay"),
+            ("$12,345/yr", 12345, 12345, "year", "salary_not_pay"),
+            ("$11,000 - $21,000/yr", 11000, 21000, "year", "salary_not_pay"),
+            ("$41,000 - $61,000 per year", 41000, 61000, "year", "salary_not_pay"),
+            ("$50/day - $70/day", 50, 70, "day", "salary_not_pay"),
+            ("$1,000/yr - $2,000/yr", 1000, 2000, "year", "salary_not_pay"),
+            ("$2,000/mo - $4,000/mo", 2000, 4000, "month", "salary_not_pay"),
+            # The word that says what the amount is comes right after it.
+            ("$3,000/yr", 3000, 3000, "year", "salary_not_pay"),
+            ("We pay $4,000/yr", 4000, 4000, "year", "salary_not_pay"),
+            ("$10,000/yr", 10000, 10000, "year", "salary_not_pay"),
+            # A bare amount in a list that a benefit line introduces.
+            ("$500/mo", 500, 500, "month", "salary_not_pay"),
+            # Two list items are two amounts, not a range.
+            ("$41/hr - $82/hr", 41, 82, "hour", "salary_several_amounts"),
+            # A currency code after the period is the currency.
+            ("$5,100/mo - $6,100/mo CAD", 5100, 6100, "month", "salary_currency_mismatch"),
+        ]
+        for quote, low, high, period, expected in refused:
+            self.assertEqual(reason(quote, low, high, period), expected, quote)
+        accepted = [
+            ("$5,100/mo - $6,100/mo CAD", 5100, 6100, "month", "CAD"),
+            ("$7,000/mo", 7000, 7000, "month", "USD"),
+            ("Salary: $8,000/mo", 8000, 8000, "month", "USD"),
+            ("$8,000/mo", 8000, 8000, "month", "USD"),
+            ("$101,000/yr - $131,000/yr", 101000, 131000, "year", "USD"),
+            ("Salary: $9,500/mo", 9500, 9500, "month", "USD"),
+        ]
+        for quote, low, high, period, currency in accepted:
+            self.assertIsNone(reason(quote, low, high, period, currency), quote)
+
+    def test_pay_wording_must_be_in_the_quote_or_on_the_amount(self) -> None:
+        lines = [
+            # A salary named in the sentence does not make every amount in it pay.
+            "We offer a competitive salary plus $5,200 for a laptop",
+            "On top of your salary you get $3,100 for conferences",
+            "Great salary, and every new hire gets $2,100 to set up their desk",
+            "Salary is competitive and we raised $30M",
+            "No bonus, but salary is $150,100",
+            # A benefit word directly before the pay word is not the salary.
+            "Equity compensation: $40,100/yr",
+            "Equity compensation worth $40,200/yr",
+            "Bonus pay of $5,100/yr on top",
+            "Stock compensation of $50,100 per year",
+            "Relocation pay is $10,100",
+            "Incentive compensation: $20,100/yr",
+            # What the amount is, said after it.
+            "You get $10,300/yr as a bonus",
+            "You get $10,400/yr as an annual bonus",
+            "You get $20,500/yr in company stock",
+            "Then $10,600/yr performance-based bonus",
+            "Then $10,700/yr, paid as a bonus",
+            "Then $10,800/yr (bonus)",
+            "Then $10,900 per year bonus",
+            "Then $11,100/yr of RSUs vesting over four years",
+            "Then $11,200/yr in equity",
+            # A salary followed by what comes with it is still the salary.
+            "Salary: $120,300/yr plus bonus and equity",
+            "Pay: $121,000/yr + bonus",
+            "Salary: $122,000/yr and equity",
+            "Salary: $123,000/yr with benefits",
+            "Salary: $124,000/yr, plus stock options",
+            "Salary: $125,000/yr (plus bonus)",
+            "Salário: R$ 12.600/mês mais benefícios",
+            "Base salary $127,000 per year plus equity",
+            "Salary: $128,000/yr. Bonus up to 10%.",
+            "Salary: $129,000/yr, benefits include health",
+            "Base pay is $130,400/yr; benefits include health",
+            "No bonus, but salary is $150,200/yr",
+        ]
+        code, trusted, _ = self.run_cli(
+            "ingest-text", "--company", "Acme", "--title", "Data Engineer",
+            stdin="We are hiring a data engineer for our platform team.\n\n" + "\n\n".join(lines),
+        )  # fmt: skip
+        self.assertEqual(code, 0)
+        self.job = str(trusted["job_id"])
+
+        def reason(quote: str, amount: float, period: str | None):  # noqa: ANN202
+            result = self.extract({"fields": {"salary": {
+                "min": amount, "max": amount, "currency": "BRL" if "R$" in quote else "USD",
+                "period": period, "quote": quote,
+            }}})  # fmt: skip
+            self.extract({"fields": {}})
+            return self.reasons(result).get("salary")
+
+        refused = [
+            ("$5,200", 5200, None), ("$3,100", 3100, None), ("$2,100", 2100, None),
+            ("$30M", 30_000_000, None), ("$150,100", 150100, None),
+            ("$40,100/yr", 40100, "year"), ("compensation: $40,100/yr", 40100, "year"),
+            ("compensation worth $40,200/yr", 40200, "year"),
+            ("pay of $5,100/yr", 5100, "year"), ("$50,100 per year", 50100, "year"),
+            ("compensation of $50,100 per year", 50100, "year"),
+            ("pay is $10,100", 10100, None), ("$20,100/yr", 20100, "year"),
+            ("$10,300/yr", 10300, "year"), ("$10,400/yr", 10400, "year"),
+            ("$20,500/yr", 20500, "year"), ("$10,600/yr", 10600, "year"),
+            ("$10,700/yr", 10700, "year"), ("$10,800/yr", 10800, "year"),
+            ("$10,900 per year", 10900, "year"), ("$11,100/yr", 11100, "year"),
+            ("$11,200/yr", 11200, "year"),
+        ]  # fmt: skip
+        for quote, amount, period in refused:
+            self.assertEqual(reason(quote, amount, period), "salary_not_pay", quote)
+        accepted = [
+            ("salary is $150,100", 150100, None),
+            ("Salary: $120,300/yr", 120300, "year"), ("$120,300/yr", 120300, "year"),
+            ("Pay: $121,000/yr", 121000, "year"), ("Salary: $122,000/yr", 122000, "year"),
+            ("Salary: $123,000/yr", 123000, "year"), ("Salary: $124,000/yr", 124000, "year"),
+            ("Salary: $125,000/yr", 125000, "year"),
+            ("Salário: R$ 12.600/mês", 12600, "month"),
+            ("Base salary $127,000 per year", 127000, "year"),
+            ("Salary: $128,000/yr", 128000, "year"), ("Salary: $129,000/yr", 129000, "year"),
+            ("$130,400/yr", 130400, "year"), ("salary is $150,200/yr", 150200, "year"),
+        ]  # fmt: skip
+        for quote, amount, period in accepted:
+            self.assertIsNone(reason(quote, amount, period), quote)
+
     def test_a_number_has_one_reading(self) -> None:
         readings = {
             ("150", "k"): 150000.0, ("150,000", None): 150000.0, ("18.000", None): 18000.0,

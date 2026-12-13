@@ -8,7 +8,7 @@ import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 WORK_MODES = ("remote", "hybrid", "onsite")
 EMPLOYMENT_TYPES = ("full_time", "part_time", "contract", "internship", "temporary")
@@ -17,7 +17,7 @@ SENIORITIES = (
 )  # fmt: skip
 SALARY_PERIODS = ("hour", "day", "week", "month", "year")
 REQUIREMENT_KINDS = ("required", "nice_to_have", "technology")
-PROVENANCES = ("ats_api", "jsonld", "sender_paste", "screenshot", "jobspy")
+PROVENANCES = ("ats_api", "jsonld", "sender_paste", "screenshot", "jobspy", "linkedin_guest")
 # `unknown` is a note the owner has not assessed yet: it says nothing about the skill.
 LEVELS = ("unknown", "none", "learning", "working", "strong", "expert")
 
@@ -40,7 +40,7 @@ CREATE INDEX companies_ats ON companies (ats_kind, ats_org);
 CREATE TABLE jobs (
     id INTEGER PRIMARY KEY,
     company_id INTEGER REFERENCES companies (id),
-    source TEXT NOT NULL,           -- greenhouse|lever|ashby|jsonld|manual|indeed|glassdoor
+    source TEXT NOT NULL,           -- greenhouse|lever|ashby|jsonld|manual|indeed|glassdoor|linkedin
     external_id TEXT NOT NULL,
     org TEXT,                       -- ATS board slug, when the source has one
     url TEXT,
@@ -147,7 +147,10 @@ CREATE TABLE fetch_cache (
 );
 CREATE TABLE host_state (
     host TEXT PRIMARY KEY,
-    next_slot REAL NOT NULL         -- earliest time the next request to this host may start
+    next_slot REAL NOT NULL,        -- earliest time the next request to this host may start
+    blocked_until REAL,             -- cooldown after a block signal; no request before it
+    day TEXT,                       -- UTC day that day_count belongs to
+    day_count INTEGER NOT NULL DEFAULT 0  -- requests made that day, for a daily cap
 );
 CREATE TABLE events (
     id INTEGER PRIMARY KEY,
@@ -198,6 +201,8 @@ def connect(path: Path) -> sqlite3.Connection:
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     if conn.execute("PRAGMA user_version").fetchone()[0] == 1:
         _migrate_1_to_2(conn)
+    if conn.execute("PRAGMA user_version").fetchone()[0] == 2:
+        _migrate_2_to_3(conn)
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version != SCHEMA_VERSION:
         raise RuntimeError(f"career.db has schema {version}, this build expects {SCHEMA_VERSION}")
@@ -220,6 +225,43 @@ def _migrate_1_to_2(conn: sqlite3.Connection) -> None:
                          "v_posting_lifetime"):  # fmt: skip
                 conn.execute(f"DROP VIEW IF EXISTS {view}")
             conn.execute("PRAGMA user_version = 2")
+
+
+def _migrate_2_to_3(conn: sqlite3.Connection) -> None:
+    """Version 3 adds the provenance `linkedin_guest` and per-host cooldown and daily count.
+
+    A CHECK constraint cannot be altered, so `jobs` is rebuilt the way SQLite documents it:
+    foreign keys off, copy into a new table, drop, rename, then indexes and views again.
+    """
+    statements = [s.strip() for s in SCHEMA.split(";\n") if s.strip()]
+    create = next(s for s in statements if s.startswith("CREATE TABLE jobs "))
+    # A statement may open with a comment line, so these are searched, not prefix-matched.
+    after = [s for s in statements if "CREATE INDEX jobs_" in s or "CREATE VIEW " in s]
+    columns = ", ".join(r["name"] for r in conn.execute("PRAGMA table_info(jobs)"))
+    views = [r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'view'")]
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        with tx(conn):
+            if conn.execute("PRAGMA user_version").fetchone()[0] != 2:
+                return
+            for view in views:
+                conn.execute(f"DROP VIEW {view}")
+            conn.execute(create.replace("CREATE TABLE jobs ", "CREATE TABLE jobs_v3 ", 1))
+            conn.execute(f"INSERT INTO jobs_v3 ({columns}) SELECT {columns} FROM jobs")
+            conn.execute("DROP TABLE jobs")
+            conn.execute("ALTER TABLE jobs_v3 RENAME TO jobs")
+            for statement in after:
+                conn.execute(statement)
+            have = {r["name"] for r in conn.execute("PRAGMA table_info(host_state)")}
+            for name, kind in (("blocked_until", "REAL"), ("day", "TEXT"),
+                               ("day_count", "INTEGER NOT NULL DEFAULT 0")):  # fmt: skip
+                if name not in have:
+                    conn.execute(f"ALTER TABLE host_state ADD COLUMN {name} {kind}")
+            if conn.execute("PRAGMA foreign_key_check").fetchone():
+                raise RuntimeError("career.db: foreign keys broken by the schema 3 migration")
+            conn.execute("PRAGMA user_version = 3")
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
 
 
 @contextlib.contextmanager
@@ -255,6 +297,12 @@ def log_event(conn: sqlite3.Connection, at: str, kind: str, detail: str = "") ->
     conn.execute("DELETE FROM events WHERE id <= ?", ((cursor.lastrowid or 0) - EVENTS_KEEP,))
 
 
+# A linkedin_guest answer is kept for good (one request per job id, ever), so it is outside
+# the caps. The daily cap on that source bounds how fast these rows can grow.
+KEPT_URLS = ("https://www.linkedin.com/jobs%", "https://lnkd.in/%")
+_NOT_KEPT = " AND ".join("url NOT LIKE ?" for _ in KEPT_URLS)
+
+
 def prune_cache(conn: sqlite3.Connection, now: float) -> None:
     """Drop cached answers that are old, then the oldest ones beyond the row and size caps."""
     conn.execute(
@@ -262,12 +310,14 @@ def prune_cache(conn: sqlite3.Connection, now: float) -> None:
     )
     conn.execute(
         "DELETE FROM fetch_cache WHERE url IN (SELECT url FROM fetch_cache "
-        "ORDER BY fetched_at DESC, url LIMIT -1 OFFSET ?)",
-        (CACHE_MAX_ROWS,),
+        f"WHERE {_NOT_KEPT} ORDER BY fetched_at DESC, url LIMIT -1 OFFSET ?)",
+        (*KEPT_URLS, CACHE_MAX_ROWS),
     )
     total = 0
     for row in conn.execute(
-        "SELECT url, length(body) AS size FROM fetch_cache ORDER BY fetched_at DESC, url"
+        f"SELECT url, length(body) AS size FROM fetch_cache WHERE {_NOT_KEPT} "
+        "ORDER BY fetched_at DESC, url",
+        KEPT_URLS,
     ).fetchall():
         total += row["size"] or 0
         if total > CACHE_MAX_BYTES:

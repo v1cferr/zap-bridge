@@ -8,7 +8,9 @@ What it does:
 
 - resolves a job link into a stored posting from the public Greenhouse, Lever and Ashby APIs, or
   from the `schema.org/JobPosting` JSON-LD of an allowlisted careers page;
-- reduces a LinkedIn link to its job id and never fetches it;
+- reduces a LinkedIn link to its job id, and fetches nothing from LinkedIn unless the owner
+  turned on the optional [`linkedin_guest`](#linkedin-links) source, which reads that one
+  posting logged out;
 - stores postings pasted or read from a screenshot;
 - verifies an extraction (requirements, seniority, salary) quote by quote against the stored
   posting, and stores only the values a quote actually states;
@@ -43,10 +45,12 @@ carries text and no command needs an operator, so the permission can list
   `api.lever.co`, `api.eu.lever.co`, `api.ashbyhq.com` and the careers hosts the owner listed in
   the config. Every redirect hop is checked against the same list.
 - **LinkedIn is refused** (`linkedin.com`, `lnkd.in`, `licdn.com`) before the allowlist is
-  consulted, so no configuration turns it on.
+  consulted, so no allowlist entry turns it on. The one exception is the
+  [`linkedin_guest`](#linkedin-links) source, off by default: `resolve` may then read the single
+  posting a link names, by its numeric id, and nothing else on LinkedIn.
 - **No flag widens the policy.** The config path comes from the environment
   (`CAREER_INTEL_CONFIG`, else `~/.config/career-intel/config.toml`), never from an argument.
-  Hosts, JobSpy and the profile path are config-only.
+  Hosts, JobSpy, `linkedin_guest` and the profile path are config-only.
 - **Hosts are normalized before both checks** (NFKC, IDNA, lower case, trailing dot), so a
   look-alike spelling of a refused host is the refused host. A wildcard entry must keep at least
   two labels and may not cover a public suffix (`*.example.com`, never `*.com`, `*.co.uk` or
@@ -70,7 +74,7 @@ carries text and no command needs an operator, so the permission can list
 
 | Command         | Purpose                                                                  |
 | --------------- | ------------------------------------------------------------------------ |
-| `resolve`       | Resolve a job URL: ATS posting, careers page, or LinkedIn link to its id |
+| `resolve`       | Resolve a job URL: ATS posting, careers page, or a LinkedIn job link     |
 | `probe`         | Look for a company on the public ATS boards, rank postings by title      |
 | `board`         | List a public ATS board; `--store` keeps the matching postings           |
 | `refresh`       | Refresh the boards listed in the config, mark vanished postings closed   |
@@ -82,7 +86,7 @@ carries text and no command needs an operator, so the permission can list
 | `match`         | Score a posting against the profile, with evidence                       |
 | `list`          | List stored postings, target roles first, newest first                   |
 | `trends`        | Trend views: skill demand, roles, work mode, salaries, posting lifetime  |
-| `status`        | Database counts, fetch policy and recent events                          |
+| `status`        | Database counts, fetch policy, `linkedin_guest` state and recent events  |
 | `jobspy-search` | Optional Indeed/Glassdoor search, off unless enabled in the config       |
 
 `resolve`, `probe`, `board`, `ingest-text` and `jobspy-search` read one JSON request, from the
@@ -149,6 +153,73 @@ id
 
 (The last two lines are one command with a line break in it.)
 
+## LinkedIn links
+
+`resolve` always reduces a LinkedIn link to its job id (`/jobs/view/<id>`, `currentJobId=<id>`)
+and answers from the database when that id was resolved before. What happens next depends on
+one config key, `linkedin_guest`, which is `false` unless the owner sets it:
+
+| `linkedin_guest` | A LinkedIn job link the database does not know                          |
+| ---------------- | ----------------------------------------------------------------------- |
+| `false`          | No request. `needs_sender_input`: ask the sender, then `probe` or paste |
+| `true`           | One logged-out read of that posting, then the same fallback if it fails |
+
+LinkedIn's User Agreement and `robots.txt` forbid automated access. The owner accepted that risk
+on 2026-12-13 for this narrow use; the decision, the risk and the safeguards are recorded in
+[`adr-0001-linkedin-guest.md`](../../docs/career-intelligence/adr-0001-linkedin-guest.md).
+
+When it is on:
+
+- **Two URLs per job, built by the tool.** `/jobs-guest/jobs/api/jobPosting/<id>` on
+  `www.linkedin.com`, then `/jobs/view/<id>` only if the first had no posting. The id is 6 to
+  20 digits taken from the link; nothing the sender wrote is requested as written.
+- **Short links.** `lnkd.in/<token>` is asked once, with redirects off. Its `Location` is only
+  read: if it names a LinkedIn job, the id is used; anything else is not followed.
+- **Logged out.** No account, no cookie (there is no cookie jar and `Set-Cookie` is dropped),
+  no proxy (the environment's proxy settings are ignored for LinkedIn), no JavaScript. The
+  `User-Agent` is the tool's own (`career-intel/<version> (+repository URL)`), with ordinary
+  `Accept` and `Accept-Language` headers.
+- **Slow.** At most one LinkedIn request per 10 seconds, shared by concurrent runs, and at most
+  `linkedin_guest_daily_cap` per UTC day (default 20, ceiling 50).
+- **Once per job.** A posting that was read is kept for good, outside the cache caps, and so
+  is a resolved short link, so the same job id is never requested twice. A 404, and a page with
+  no posting on it, is remembered for a day.
+- **A block ends it.** HTTP 403, 429 or 999, a redirect to the login wall or away from the job,
+  or a login wall or bot challenge served as the page starts a cooldown, recorded in
+  `host_state` and in the event log. So does any other unexpected status (a 5xx), reported as
+  `upstream_error`. The cooldown is 30 minutes, or what a numeric `Retry-After` asks for when
+  that is longer, up to a day. During the cooldown, or past the cap, `resolve` makes no request
+  and returns `needs_sender_input`; a run that was waiting for its slot when the block landed
+  gives up too. Nothing is retried.
+- **Bounded parsing.** An answer larger than 2 MiB is not parsed and not kept, markup nested
+  deeper than 400 elements is not a posting, and the company, location and salary line are cut
+  at 200 characters, the description at 60,000.
+- **The original posting wins.** If the page's application link is a Greenhouse, Lever or Ashby
+  posting or an allowlisted careers page (JSON-LD) **with the same title**, or if `probe` finds
+  exactly one confident match for the company and title, that posting is stored as the source
+  of truth (`provenance` `ats_api` or `jsonld`) and the LinkedIn id points to it. Otherwise
+  LinkedIn's copy is stored with `source` `linkedin` and `provenance` `linkedin_guest`.
+- **Nothing is inferred.** From LinkedIn's copy the tool takes the title, the company, the
+  location and the employment type as the page states them. The other criteria (`Seniority
+  level`, `Industries`) and the salary line, when the page has one, are appended to the stored
+  text under the header `Listed on the LinkedIn page:`, verbatim, so `extract` can quote them
+  and the verifier decides. A field the page lacks is not published. LinkedIn's seniority
+  scale (`Mid-Senior level`, `Associate`) is not mapped to this tool's: seniority comes from
+  the job title or stays not published.
+- **Everything else stays refused.** LinkedIn search, profiles, company pages and JobSpy's
+  LinkedIn backend are unreachable with the switch on or off, and `linkedin_refused` is still
+  the answer to any other fetch of a LinkedIn host.
+
+`resolve` reports what happened in `linkedin_guest.outcome`: `original_posting` or
+`linkedin_page` when a posting was stored, and with `needs_sender_input` one of `disabled`,
+`cooldown`, `daily_cap`, `blocked`, `not_found`, `unreadable`, `upstream_error`,
+`network_error`, `no_job_id` or `no_job` (a short link that leads elsewhere). `status` shows
+whether the source is enabled, the requests made today and the end of a running cooldown.
+
+The page parser reads LinkedIn's guest markup by the class names
+[JobSpy](https://github.com/speedyapply/JobSpy) uses for it (MIT License, Copyright (c) 2023
+Cullen Watson). JobSpy itself is not used for LinkedIn.
+
 ## What a quote has to state
 
 `extract` stores a value only when its quote is made of whole words and whole numbers of the
@@ -169,15 +240,29 @@ posting's title or description (at least four characters, unless it is a whole l
   `office in Porto`, `candidates in Brazil`); `based on Python` is not one. A short code such as
   `US` must be written exactly so.
 - **salary**: exactly one currency-marked amount or range, with pay wording (`salary`, `base
-  salary`, `compensation`, `pay range`, `OTE`, `salário`) or a period attached to the amount
-  (`R$ 12.000/mês`). A quote that mentions a bonus, a stipend, equity, an allowance, another
-  benefit, a cost, funding, revenue or headcount is refused, so `Annual bonus of $10,000` and
-  `burn rate is $2M per year` are not salaries. A number has one reading, set by its
-  separators (`150,000` is one hundred and fifty thousand, never 150). `min` is the first
-  amount, `max` the last, and the period must be stated in the same quote. An amount the
-  posting states as what someone else is paid (`The CEO earns $500,000 per year`, `our interns
-  earn $20 per hour`) is refused as `salary_of_someone_else`, unless the title of the posting is
-  that very job (`VP of Engineering`, not `Executive Assistant to the CEO`).
+  salary`, `compensation`, `pay range`, `OTE`, `salário`) or a period attached to the amount (`R$
+  12.000/mês`). A quote that mentions a bonus, a stipend, equity, an allowance, another benefit, a
+  cost, funding, revenue or headcount is refused, so `Annual bonus of $10,000` and `burn rate is $2M
+  per year` are not salaries. Pay wording counts only inside the quote or attached to the amount,
+  never from elsewhere in the sentence: `$5,200` quoted out of `a competitive salary plus $5,200 for
+  a laptop` is refused, and `No bonus, but salary is $150,100` is quoted as `salary is $150,100`.
+  What refuses an amount is read in the posting's whole sentence: the last pay or benefit word
+  before the amount decides, as does a benefit word right after it, so `$10,000/yr` quoted out of
+  `Annual bonus: $10,000/yr` or `$3,000/yr learning stipend` is still refused. A benefit word
+  directly before the pay word names a benefit (`Equity compensation`, `Relocation pay`), and so
+  does one after the amount behind `as a` or `in company` (`$10,300/yr as a bonus`); benefits added
+  to a salary (`Salary: $120,300/yr plus bonus and equity`) leave it a salary. A bare amount in a
+  list that a benefit line introduces (`Perks:`) is refused, the two ends of a range stand on one
+  line, and a currency code after the period (`$5,100/mo CAD`) is the currency. A number has one
+  reading, set by its separators (`150,000` is one hundred and fifty thousand, never 150). `min` is
+  the first amount, `max` the last, and the period must be stated in the same quote. A range may
+  repeat its period on both ends (`$150,000.00/yr - $200,000.00/yr`, `R$ 8.000,00/mês - R$
+  12.000,00/mês`, `$60/hr - $80/hr`): it is one salary when both ends state the same period in the
+  same currency and are joined by `-`, `–`, `to` or `até`. Two periods, two currencies or any other
+  joiner (`$60/hr and $80/hr`) are two amounts, and the quote is refused. An amount the posting
+  states as what someone else is paid (`The CEO earns $500,000 per year`, `our interns earn $20 per
+  hour`) is refused as `salary_of_someone_else`, unless the title of the posting is that very job
+  (`VP of Engineering`, not `Executive Assistant to the CEO`).
 - **requirements**: the skill is kept only if the quote names its key or one of its aliases;
   otherwise the requirement is stored unmapped and does not count. Text the posting marks as
   optional (`a plus`, `nice to have`, `diferencial`, or a section header saying so) cannot be
@@ -308,4 +393,7 @@ nix build .#career-intel         # runs the same lint and tests in the sandbox
 ```
 
 Tests replay trimmed recordings of real boards (`tests/fixtures`, taken on 2026-12-12) through a
-fake transport and clock. Nothing in the suite touches the network.
+fake transport and clock. The LinkedIn fixtures are hand-written after the shape of the guest
+markup, not copies of a posting. Nothing in the suite touches the network: the only sockets
+are a throwaway server on the loopback interface, used to check that the real transport sends
+no cookie and follows no redirect.

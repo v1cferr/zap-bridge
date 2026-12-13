@@ -6,6 +6,15 @@
 
 # state_dir = "~/.local/state/career-intel"   # holds career.db; created 0700
 
+# Logged-out reading of a single LinkedIn job, when someone sends its link. OFF by default.
+# LinkedIn's User Agreement and robots.txt forbid automated access: turning this on accepts
+# that risk (docs/career-intelligence/adr-0001-linkedin-guest.md). It reads one posting per
+# link, with no account, cookie or proxy, at most one request per 10 seconds, and stops for
+# 30 minutes when LinkedIn answers 403, 429, 999 or with a login wall. LinkedIn search, and
+# every other LinkedIn page, stay refused. These two keys must stay above the first [table].
+linkedin_guest = false
+linkedin_guest_daily_cap = 20   # LinkedIn requests per UTC day; values above 50 become 50
+
 [profile]
 # A checkout of v1cferr/context. Notes are read from <context_path>/<career_subdir>/*.md.
 context_path = "~/Projects/GitHub/v1cferr/context"
@@ -19,8 +28,8 @@ share_visibility = ["public", "shareable"]
 [fetch]
 # Careers pages whose schema.org JobPosting JSON-LD may be read. Exact hosts, or "*.example.com"
 # for subdomains. The public ATS APIs (Greenhouse, Lever, Ashby) are built in. LinkedIn is
-# refused even if listed here, and a "*" entry may not cover a public suffix ("*.com",
-# "*.co.uk" and "*.github.io" are rejected).
+# refused even if listed here (linkedin_guest above is its only switch), and a "*" entry may
+# not cover a public suffix ("*.com", "*.co.uk" and "*.github.io" are rejected).
 careers_hosts = []
 min_interval_s = 1.0    # per host; values below 1.0 are raised to 1.0
 cache_ttl_s = 21600     # 6 hours

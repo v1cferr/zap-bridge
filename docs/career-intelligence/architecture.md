@@ -7,6 +7,12 @@ decisions are recorded in [Owner decisions](#owner-decisions-2026-12-12) and the
 in [Design as built](#design-as-built-skill-backed-cli). Sections written for the proposal are
 kept as the record of what was considered, and say so where a decision overrode them.
 
+On 2026-12-13 the owner reversed one of those decisions: `career-intel` may read a single
+LinkedIn job posting, logged out, behind a switch that is off by default. That decision, the
+terms-of-use risk it accepts and its safeguards are in
+[ADR 0001](adr-0001-linkedin-guest.md). Where this document says LinkedIn is never fetched, it
+describes the default configuration and every LinkedIn page other than that one posting.
+
 ## Why this exists
 
 On 2026-12-12 the owner sent two LinkedIn job links (`jobs/view/4501552099`,
@@ -30,7 +36,7 @@ rules, and without touching the bot's existing features.
 | Shape      | Skill-only with scripts: a versioned CLI in this repo. No daemon, no MCP server           |
 | Sources    | Greenhouse, Lever, Ashby APIs; JobPosting JSON-LD; pasted or screenshot text              |
 | JobSpy     | Optional, Indeed and Glassdoor only, off by default; never its LinkedIn backend           |
-| LinkedIn   | Never fetched, no credentials or cookies; a link is reduced to its job id                 |
+| LinkedIn   | Never fetched, no credentials or cookies; a link is reduced to its job id (see ADR 0001)  |
 | Profile    | New `career` scope in v1cferr/context, one note per skill, synced into the database       |
 | Results    | Short answer in the WhatsApp group; long analyses in the Orca chat; dashboard is phase 4  |
 | Storage    | SQLite, one `career.db` under `~/.local/state/career-intel` (0700)                        |
@@ -91,7 +97,9 @@ have to be a prefix at all:
   lists in the config. Every redirect hop is checked again.
 - **LinkedIn is refused first.** `linkedin.com`, `lnkd.in` and `licdn.com` are rejected before the
   allowlist is consulted, so listing them in the config changes nothing. `resolve` never passes a
-  LinkedIn URL to the fetcher at all: it extracts the job id and stops. Hosts are normalized
+  LinkedIn URL to the fetcher at all: it extracts the job id and stops, unless the owner enabled
+  `linkedin_guest` ([ADR 0001](adr-0001-linkedin-guest.md)), in which case a separate client
+  with its own closed set of URLs reads that one posting. Hosts are normalized
   (NFKC, IDNA, lower case, trailing dot) before both checks, a URL spelled with non-ASCII
   look-alikes is refused outright, and a wildcard entry must keep two labels.
 - **No flag widens the policy.** The config path comes from the environment, not from an
@@ -131,6 +139,7 @@ without a second runtime. The Go module and the zap-bridge binary are untouched.
 ### What each requirement became
 
 - **Resolution order for a LinkedIn link**: cache (`job_refs` maps the id to a stored job), then
+  the optional `linkedin_guest` read (off by default, [ADR 0001](adr-0001-linkedin-guest.md)), then
   ask the sender, then `probe` over the ATS boards, then a careers page through JSON-LD, then an
   explicit "unresolved". `probe` stores nothing: it lists candidates and says whether the sender
   must confirm.
@@ -591,9 +600,11 @@ WhatsApp message ──► zap-bridge ──► webhook ──► Orca bot (Clau
 
 ## Limitations
 
-- **LinkedIn links need the sender.** The tool gets a job id from the link and nothing else. With
-  no company and title, or paste, or screenshot, the posting stays unresolved, and short
-  `lnkd.in` links carry no id at all.
+- **LinkedIn links need the sender, by default.** The tool gets a job id from the link and
+  nothing else. With no company and title, or paste, or screenshot, the posting stays
+  unresolved, and short `lnkd.in` links carry no id at all. With `linkedin_guest` enabled
+  ([ADR 0001](adr-0001-linkedin-guest.md)) the tool reads the posting itself when LinkedIn
+  serves it, and falls back to the sender when it does not.
 - **Careers pages need an owner-approved host.** JSON-LD is read only from hosts listed in
   `fetch.careers_hosts`. An unlisted company page is refused, and the path is a paste.
   Pages that build their JSON-LD in the browser have nothing to read: the tool runs no JavaScript.

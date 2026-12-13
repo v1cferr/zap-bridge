@@ -35,8 +35,9 @@ MESSAGES = {
     "policy_refused": "The request is refused by policy.",
     "bad_url": "The URL cannot be used: it is malformed, has no host, carries credentials or "
     "is not plain ASCII.",
-    "linkedin_refused": "LinkedIn is never fetched: its user agreement forbids automated "
-    "access. Use the job id with the sender-assisted path instead.",
+    "linkedin_refused": "LinkedIn is refused here. Only resolve reads LinkedIn, one job "
+    "posting per link, and only when the owner enabled linkedin_guest. Use the "
+    "sender-assisted path instead.",
     "scheme_refused": "Only https URLs are fetched.",
     "port_refused": "Only the default https port is fetched.",
     "host_not_allowlisted": "The host is not on the allowlist. The ATS APIs are built in; a "

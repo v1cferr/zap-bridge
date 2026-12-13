@@ -12,13 +12,41 @@ from typing import Any
 from . import db, extract, match, profile, store, urls
 from .config import Config
 from .errors import CareerIntelError, NotFoundError, PolicyError, UpstreamError, UsageError
-from .fetch import Fetcher, Transport
+from .fetch import Fetcher, GuestAnswer, Transport
 from .model import Posting
-from .sources import ATS, jobspy_source, jsonld
+from .sources import ATS, jobspy_source, jsonld, linkedin_guest
 from .textutil import clean_text, collapse, norm_name, sha256
 
 _COMPANY_NOISE = {"inc", "llc", "ltd", "ltda", "sa", "corp", "corporation", "co", "gmbh", "the"}
 _NULLABLE = ("location", "work_mode", "seniority", "employment_type")
+
+# How alike two titles must be for an original posting to stand in for LinkedIn's copy.
+_SAME_TITLE = 0.92
+
+# Why a LinkedIn link ended on the sender-assisted path. Fixed text per outcome.
+_LINKEDIN_REASONS = {
+    "disabled": "LinkedIn is not fetched: the linkedin_guest source is off. The link was "
+    "reduced to its job id, which is not in the local cache yet.",
+    "no_job_id": "This LinkedIn link carries no job id, so there is nothing to look up.",
+    "no_job": "The short link does not lead to a LinkedIn job posting.",
+    "cooldown": "LinkedIn turned this tool away recently. No request is made until the "
+    "cooldown ends.",
+    "daily_cap": "Today's cap of LinkedIn requests is used up. No request was made.",
+    "blocked": "LinkedIn turned the request away (rate limit, login wall or a redirect off "
+    "the job). A cooldown started. Do not try again.",
+    "not_found": "LinkedIn has no public posting under that job id. It may be closed.",
+    "unreadable": "LinkedIn answered, but the page carries no readable posting.",
+    "upstream_error": "LinkedIn answered with an error. A cooldown started. Do not try again.",
+    "network_error": "The request to LinkedIn failed.",
+}
+_LINKEDIN_STEPS = [
+    "Ask the sender, in one short message, for the company name and the job title, "
+    "or for a screenshot / the pasted description.",
+    "With company and title: write them to a request file and run career-intel probe "
+    "with that file on stdin.",
+    "With pasted or screenshot text: write company, title, text and this LinkedIn "
+    "job id to a request file and run career-intel ingest-text with it on stdin.",
+]
 
 
 def canonical_url(source: str, org: str, job_id: str) -> str:
@@ -189,40 +217,124 @@ class App:
         return posting
 
     def _resolve_linkedin(self, target: urls.JobUrl, now: str, with_text: bool) -> tuple[dict, Any]:
-        steps = [
-            "Ask the sender, in one short message, for the company name and the job title, "
-            "or for a screenshot / the pasted description.",
-            "With company and title: write them to a request file and run career-intel probe "
-            "with that file on stdin.",
-            "With pasted or screenshot text: write company, title, text and this LinkedIn "
-            "job id to a request file and run career-intel ingest-text with it on stdin.",
-        ]
-        if not target.job_id:
-            return {
-                "ok": True, "status": "needs_sender_input", "fetched": False,
-                "linkedin_job_id": None,
-                "reason": "This LinkedIn link carries no job id and LinkedIn is never fetched.",
-                "next_steps": steps,
-            }, None  # fmt: skip
+        """Cache first, then the linkedin_guest source when the owner enabled it, and
+        otherwise (or when that source may not or could not read it) the sender."""
+        guest = self.fetcher.linkedin
+        enabled = self.config.linkedin_guest
+        job_id, answer = target.job_id, None
+        if not job_id and enabled and target.short:
+            answer = guest.short_link(target.short)
+            job_id = answer.job_id
+        if not job_id:
+            return self._needs_sender(None, answer.outcome if answer else "no_job_id", answer)
+
         row = self.conn.execute(
-            "SELECT job_id FROM job_refs WHERE kind = 'linkedin' AND ref = ?", (target.job_id,)
+            "SELECT job_id FROM job_refs WHERE kind = 'linkedin' AND ref = ?", (job_id,)
         ).fetchone()
-        with db.tx(self.conn):
-            store.link_ref(self.conn, "linkedin", target.job_id, None, now)
-            if not (row and row["job_id"]):
-                db.log_event(self.conn, now, "linkedin_unresolved", target.job_id)
         if row and row["job_id"]:
+            with db.tx(self.conn):
+                store.link_ref(self.conn, "linkedin", job_id, None, now)
             return self.job_view(
                 row["job_id"], with_text, status="resolved_from_cache", fetched=False,
-                linkedin_job_id=target.job_id,
+                linkedin_job_id=job_id,
             )  # fmt: skip
+
+        spent = answer.requests if answer else 0
+        if enabled:
+            answer = guest.job(job_id)
+            answer.requests += spent
+            if answer.page:
+                return self._store_linkedin(job_id, answer, now, with_text)
+        with db.tx(self.conn):
+            store.link_ref(self.conn, "linkedin", job_id, None, now)
+            db.log_event(self.conn, now, "linkedin_unresolved", job_id)
+        return self._needs_sender(job_id, answer.outcome if answer else "disabled", answer)
+
+    def _guest_info(self, outcome: str, answer: GuestAnswer | None) -> dict:
+        state = self.fetcher.linkedin.state()
         return {
-            "ok": True, "status": "needs_sender_input", "fetched": False,
-            "linkedin_job_id": target.job_id,
-            "reason": "LinkedIn is never fetched. The link was reduced to its job id, which "
-                      "is not in the local cache yet.",
-            "next_steps": steps,
+            "enabled": state["enabled"],
+            "outcome": outcome,
+            "requests": answer.requests if answer else 0,
+            "from_cache": bool(answer and answer.from_cache),
+            "cooldown_until": state["cooldown_until"],
+        }
+
+    def _needs_sender(self, job_id: str | None, outcome: str,
+                      answer: GuestAnswer | None) -> tuple[dict, Any]:  # fmt: skip
+        return {
+            "ok": True, "status": "needs_sender_input",
+            "fetched": bool(answer and answer.requests),
+            "linkedin_job_id": job_id,
+            "linkedin_guest": self._guest_info(outcome, answer),
+            "reason": _LINKEDIN_REASONS[outcome],
+            "next_steps": _LINKEDIN_STEPS,
         }, None  # fmt: skip
+
+    def _store_linkedin(self, linkedin_id: str, answer: GuestAnswer, now: str,
+                        with_text: bool) -> tuple[dict, Any]:  # fmt: skip
+        """Keep the original posting when it can be found, LinkedIn's copy otherwise."""
+        page = answer.page
+        posting = self._original_posting(page)
+        outcome = "original_posting" if posting else "linkedin_page"
+        if posting is None:
+            posting = linkedin_guest.to_posting(linkedin_id, page)
+        elif not posting.company and page.company:
+            posting.company = page.company
+        with db.tx(self.conn):
+            job_id, status = store.upsert(self.conn, self.config, posting, now)
+            store.link_ref(self.conn, "linkedin", linkedin_id, job_id, now)
+            db.log_event(
+                self.conn, now, "resolved",
+                f"job {job_id} via {posting.source} ({status}), from linkedin {linkedin_id}",
+            )  # fmt: skip
+        trusted, untrusted = self.job_view(
+            job_id, with_text, status=status, fetched=answer.requests > 0,
+            linkedin_job_id=linkedin_id, linkedin_guest=self._guest_info(outcome, answer),
+        )  # fmt: skip
+        if page.apply_url:
+            untrusted["apply_url"] = page.apply_url
+        return trusted, untrusted
+
+    def _original_posting(self, page: linkedin_guest.GuestPage) -> Posting | None:
+        """The posting where the company published it, when LinkedIn's copy points there.
+
+        First the application link, when it is a Greenhouse, Lever or Ashby posting or an
+        allowlisted careers page (JSON-LD), and only if what it holds carries this title. Then the company's ATS
+        boards, only when `probe` finds one posting it would not ask the sender to confirm.
+        Any failure on the way means LinkedIn's copy is kept: never a similar-looking job.
+        """
+        if page.apply_url:
+            target = urls.classify(page.apply_url)
+            try:
+                if target.kind in ATS:
+                    if target.org and target.job_id:
+                        found = self._fetch_ats_job(target)
+                        # The link is LinkedIn's word for where to apply, not proof of which
+                        # posting that is: a link to another job must not replace this one.
+                        if similarity(found.title, page.title) >= _SAME_TITLE:
+                            return found
+                elif target.kind == "page":
+                    answer = self.fetcher.get(target.url, accept="text/html,application/xhtml+xml")
+                    if answer.status == 200:
+                        for found in jsonld.parse_page(answer.final_url, answer.text()):
+                            if similarity(found.title, page.title) >= _SAME_TITLE:
+                                return found
+            except CareerIntelError:
+                pass
+        if page.company:
+            try:
+                trusted, listed = self.probe(page.company, page.title)
+                if (
+                    trusted["status"] == "found"
+                    and not trusted["needs_confirmation"]
+                    and listed["candidates"]
+                ):
+                    top = urls.classify(listed["candidates"][0]["resolve_with"])
+                    return self._fetch_ats_job(top)
+            except CareerIntelError:
+                pass
+        return None
 
     # ---- probe -------------------------------------------------------------------------
 
@@ -660,6 +772,8 @@ class App:
             "always_refused": list(DENIED_SUFFIXES),
             "min_interval_s": self.config.min_interval_s,
             "jobspy_enabled": self.config.jobspy_enabled,
+            # Enabled or not, requests made today against the cap, and a running cooldown.
+            "linkedin_guest": self.fetcher.linkedin.state(),
             "boards_configured": len(self.config.boards),
             "target_roles": list(self.config.target_roles),
             "profile_source": str(self.config.context_path / self.config.career_subdir),

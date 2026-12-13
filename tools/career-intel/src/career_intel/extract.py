@@ -809,8 +809,24 @@ _NOT_PAY = _rx(
     "perk", "perks", "equity", "stock", "rsu", "rsus", "options", "signing", "sign on",
     "relocation", "reimbursement", "reimburse", "reimbursed", "grant", "grants", "learning",
     "education", "training", "wellness", "home office", "equipment", "referral", "reward",
-    "rewards", "prize", "auxilio", "vale", "ajuda de custo", "401k",
+    "rewards", "prize", "auxilio", "vale", "ajuda de custo", "401k", "tuition", "commission",
+    "commissions", "comissao", "comissoes", "incentive", "incentives",
 )  # fmt: skip
+# What an amount is, said right after it: "$10,000/yr bonus", "(bonus)", "in equity", "as an
+# annual bonus", "in company stock", ", paid as a bonus". One word may stand in between, but
+# not one that adds a second thing to the salary: "$120,000/yr plus bonus", "and equity",
+# "with benefits", "mais benefícios" leave the amount a salary, and so does a comma that
+# opens a new clause (", benefits include health").
+_ALSO = r"(?:plus|and|with|mais|e|com)"
+_NOT_PAY_NEXT = re.compile(
+    r"\s?\(?(?:,\s(?=(?:paid|given|granted)\s))?(?:(?:paid|given|granted)\s)?"
+    rf"(?:as\san?\s|in\scompany\s)?(?:(?!{_ALSO}\s)[a-z][a-z-]*\s)?{_NOT_PAY.pattern}"
+)
+# A benefit word directly before the pay word names something that is not the salary:
+# "Equity compensation", "Bonus pay", "Relocation pay".
+_NOT_PAY_COMPOUND = re.compile(rf"{_NOT_PAY.pattern}[\s-]$")
+# A currency code written after the period: "$5,100/mo - $6,100/mo CAD".
+_CODE_AFTER_PERIOD = re.compile(r"\s?\(?([A-Z]{3})(?![A-Za-z0-9])")
 # Pay the posting reports that is not the pay of the role: "the CEO earns $500,000",
 # "our founders' salary is $1 per year", "our interns earn $20 per hour". Read on the
 # sentence of the posting, like negation. A posting for that very job is not someone else:
@@ -904,6 +920,45 @@ def read_amount(digits: str, suffix: str | None = None) -> float | None:
     return float(text) * scale
 
 
+# A range whose two ends each carry the period: "$150,000.00/yr - $200,000.00/yr",
+# "R$ 8.000,00/mês - R$ 12.000,00/mês". Fewer joiners than a plain range: "and", "a" and
+# "e" between two complete rates read as two rates, not one.
+_PERIODIC_JOIN = re.compile(r"\s?(?:-|–|—|to|ate)\s?")
+_PERIOD_UNIT = {
+    "year": ("year", "yr", "annum", "annually", "yearly", "ano", "anual", "anuais"),
+    "month": ("month", "mo", "monthly", "mes", "mensal", "mensais"),
+    "week": ("week", "wk", "weekly", "semana"),
+    "day": ("day", "dia"),
+    "hour": ("hour", "hr", "h", "hourly", "hora"),
+}
+_UNIT_OF = {word: unit for unit, words in _PERIOD_UNIT.items() for word in words}
+
+
+def _attached_period(folded: str) -> tuple[str, int] | None:
+    """(unit, length) of the pay period that opens a folded text, if one does."""
+    m = _PAY_PERIOD.match(folded)
+    if not m:
+        return None
+    unit = _UNIT_OF.get(re.split(r"[/\s]+", m.group().strip())[-1])
+    return (unit, m.end()) if unit else None
+
+
+def _periodic_range(quote: str, previous: dict, amount: dict) -> bool:
+    """Whether two amounts are the ends of one range that states its period on both.
+
+    Both periods must be the same unit and the currency marks must not disagree, so
+    "$60/hr - $120,000/yr" and "$5,000/mo - R$ 8.000/mês" stay two amounts.
+    """
+    gap = _fold(quote[previous["end"] : amount["start"]])
+    first = _attached_period(gap)
+    if not first or not _PERIODIC_JOIN.fullmatch(gap[first[1] :]):
+        return False
+    second = _attached_period(_fold(quote[amount["end"] :]))
+    if not second or second[0] != first[0]:
+        return False
+    return all(a & b for a in previous["marks"] for b in amount["marks"])
+
+
 def _money_groups(quote: str) -> list[dict] | None:
     """Currency-marked amounts of a quote, a range counting as one. None if unreadable."""
     amounts = []
@@ -921,7 +976,10 @@ def _money_groups(quote: str) -> list[dict] | None:
     groups: list[list[dict]] = []
     for amount in amounts:
         previous = groups[-1][-1] if groups else None
-        if previous and _RANGE.fullmatch(quote[previous["end"] : amount["start"]]):
+        if previous and (
+            _RANGE.fullmatch(quote[previous["end"] : amount["start"]])
+            or (len(groups[-1]) == 1 and _periodic_range(quote, previous, amount))
+        ):
             groups[-1].append(amount)
         else:
             groups.append([amount])
@@ -975,24 +1033,62 @@ def _check_salary(item: dict, found: Found, source: Source) -> dict | str:
         return "salary_no_marked_amount"
     if len(groups) > 1:
         return "salary_several_amounts"
-    values, marks = groups[0]["values"], groups[0]["marks"]
+    values, marks = groups[0]["values"], list(groups[0]["marks"])
+    tail = quote[groups[0]["end"] :]
+    attached = _PAY_PERIOD.match(_fold(tail))
+    if attached and len(_fold(tail)) == len(tail):
+        code = _CODE_AFTER_PERIOD.match(tail, attached.end())
+        if code and code.group(1) in _CODES:
+            marks.append({code.group(1)})
     # Every mark must allow the currency, and a bare "$" next to an explicit code follows it.
     explicit = [m for m in marks if m != {"USD"} or "$" not in quote]
     if any(currency not in m for m in (explicit or marks)):
         return "salary_currency_mismatch"
-    attached = _PAY_PERIOD.match(_fold(quote[groups[0]["end"] :]))
-    if not (_PAY_CUE.search(folded) or attached) or _NOT_PAY.search(folded):
+    cue = bool(_PAY_CUE.search(folded) or attached)
+    if _NOT_PAY.search(folded):
         return "salary_not_pay"
     # The sentence of the posting around the amount, at every place the quote stands, so a
-    # narrower quote changes nothing.
+    # narrower quote changes nothing: "$10,000/yr" out of "Annual bonus: $10,000/yr" is
+    # still a bonus.
     start, end = (len(_fold(quote[: groups[0][key]])) for key in ("start", "end"))
-    for each in source.occurrences(found):
+    occurrences = source.occurrences(found)
+    if not occurrences and not cue:
+        return "salary_not_pay"
+    for each in occurrences:
         context = source.around(each)
         if _negated(context, start, end):
             return "value_negated"
         first, last = context.sentence(context.base + start)
-        if _pay_of_someone_else(context.clean[first:last], _fold(source.title)):
+        sentence = context.clean[first:last]
+        if _pay_of_someone_else(sentence, _fold(source.title)):
             return "salary_of_someone_else"
+        # The quote must carry the pay wording itself, or the period on the amount: a
+        # salary named elsewhere in the sentence does not make every amount in it pay
+        # ("a competitive salary plus $5,200 for a laptop"). What the sentence adds is
+        # only a reason to refuse: the last such word before the amount decides ("Annual
+        # bonus: $10,000/yr", but "No bonus, but salary is $150,000"), or a word right
+        # after it ("$10,000 bonus"). Benefits named later say nothing about this amount.
+        before = sentence[: context.base + start - first]
+        after = sentence[context.base + end - first :]
+        unit = _PAY_PERIOD.match(after)
+        after = after[unit.end() :] if unit else after
+        stated = other = 0
+        for m in _PAY_CUE.finditer(before):
+            if _NOT_PAY_COMPOUND.search(before[: m.start()]):
+                other = max(other, m.end())
+            else:
+                stated = max(stated, m.end())
+        other = max([other, *(m.end() for m in _NOT_PAY.finditer(before))])
+        if other > stated or _NOT_PAY_NEXT.match(after) or not cue:
+            return "salary_not_pay"
+        # An amount with nothing but its period, in a list a benefit line introduces.
+        if not stated and not _PAY_CUE.search(folded) and _NOT_PAY.search(context.header):
+            return "salary_not_pay"
+        # The two ends of a range stand on one line: two list items are two amounts.
+        if found.where != "title" and len(values) == 2:
+            at = each.start + groups[0]["start"], each.start + groups[0]["end"] - 1
+            if source.line_at(at[0]) != source.line_at(at[1]):
+                return "salary_several_amounts"
 
     def same(a: float | None, b: float) -> bool:
         return a is not None and abs(a - b) < 0.005
