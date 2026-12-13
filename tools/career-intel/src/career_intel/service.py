@@ -20,6 +20,9 @@ from .textutil import clean_text, collapse, norm_name, sha256
 _COMPANY_NOISE = {"inc", "llc", "ltd", "ltda", "sa", "corp", "corporation", "co", "gmbh", "the"}
 _NULLABLE = ("location", "work_mode", "seniority", "employment_type")
 
+# How alike two titles must be for an original posting to stand in for LinkedIn's copy.
+_SAME_TITLE = 0.92
+
 # Why a LinkedIn link ended on the sender-assisted path. Fixed text per outcome.
 _LINKEDIN_REASONS = {
     "disabled": "LinkedIn is not fetched: the linkedin_guest source is off. The link was "
@@ -33,7 +36,7 @@ _LINKEDIN_REASONS = {
     "the job). A cooldown started. Do not try again.",
     "not_found": "LinkedIn has no public posting under that job id. It may be closed.",
     "unreadable": "LinkedIn answered, but the page carries no readable posting.",
-    "upstream_error": "LinkedIn answered with an error.",
+    "upstream_error": "LinkedIn answered with an error. A cooldown started. Do not try again.",
     "network_error": "The request to LinkedIn failed.",
 }
 _LINKEDIN_STEPS = [
@@ -297,7 +300,7 @@ class App:
         """The posting where the company published it, when LinkedIn's copy points there.
 
         First the application link, when it is a Greenhouse, Lever or Ashby posting or an
-        allowlisted careers page whose JSON-LD carries this title. Then the company's ATS
+        allowlisted careers page (JSON-LD), and only if what it holds carries this title. Then the company's ATS
         boards, only when `probe` finds one posting it would not ask the sender to confirm.
         Any failure on the way means LinkedIn's copy is kept: never a similar-looking job.
         """
@@ -306,12 +309,16 @@ class App:
             try:
                 if target.kind in ATS:
                     if target.org and target.job_id:
-                        return self._fetch_ats_job(target)
+                        found = self._fetch_ats_job(target)
+                        # The link is LinkedIn's word for where to apply, not proof of which
+                        # posting that is: a link to another job must not replace this one.
+                        if similarity(found.title, page.title) >= _SAME_TITLE:
+                            return found
                 elif target.kind == "page":
                     answer = self.fetcher.get(target.url, accept="text/html,application/xhtml+xml")
                     if answer.status == 200:
                         for found in jsonld.parse_page(answer.final_url, answer.text()):
-                            if similarity(found.title, page.title) >= 0.92:
+                            if similarity(found.title, page.title) >= _SAME_TITLE:
                                 return found
             except CareerIntelError:
                 pass
