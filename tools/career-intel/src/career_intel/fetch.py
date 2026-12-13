@@ -213,6 +213,8 @@ class Fetcher:
 LINKEDIN_KEY = "linkedin_guest"  # one budget for www.linkedin.com and lnkd.in together
 LINKEDIN_MIN_INTERVAL_S = 10.0
 LINKEDIN_COOLDOWN_S = 30 * 60
+LINKEDIN_MAX_COOLDOWN_S = 24 * 3600  # a longer Retry-After is honored up to here
+LINKEDIN_MAX_BODY = linkedin_guest.MAX_DOCUMENT
 LINKEDIN_KEEP_S = 100 * 365 * 86400  # a posting is asked for once per job id
 LINKEDIN_BLOCK_STATUSES = (403, 429, 999)
 LINKEDIN_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
@@ -223,9 +225,10 @@ LINKEDIN_ACCEPT_LANGUAGE = "en-US,en;q=0.8"
 class GuestAnswer:
     """How one linkedin_guest lookup ended. `outcome` is from a fixed vocabulary:
 
-    ok, not_found, unreadable, upstream_error, network_error (nothing usable came back),
-    blocked (LinkedIn turned the client away: a cooldown started), cooldown and daily_cap
-    (no request was made), no_job (a short link that does not lead to a job).
+    ok, not_found, unreadable, network_error (nothing usable came back), blocked (LinkedIn
+    turned the client away) and upstream_error (an unexpected status): both start a
+    cooldown, cooldown and daily_cap (no request was made, or none after waiting for the
+    slot), no_job (a short link that does not lead to a job).
     """
 
     outcome: str
@@ -243,8 +246,9 @@ class LinkedInGuest:
     Every request here: is built from a numeric job id or a short-link token, never from a
     URL someone wrote; sends no cookie (there is no jar, and Set-Cookie is dropped), no
     credential and no proxy; waits for a 10 second slot shared by all runs; counts against
-    a daily cap; and is never repeated: an answer is cached for good, a block starts a 30
-    minute cooldown in which nothing is asked, and no failure is retried.
+    a daily cap; and is never repeated: a posting is cached for good, a miss for a day, a
+    block or an unexpected status starts a cooldown of 30 minutes (longer when Retry-After
+    asks for it) in which nothing is asked, and no failure is retried.
     """
 
     def __init__(self, fetcher: Fetcher, transport: Transport) -> None:
@@ -296,21 +300,41 @@ class LinkedInGuest:
             )
             log_event(self.conn, self._stamp(now), "linkedin_guest_request", what)
         self.f.throttle(LINKEDIN_KEY, LINKEDIN_MIN_INTERVAL_S)
+        # Another run may have been blocked while this one waited for its slot.
+        row = self.conn.execute(
+            "SELECT blocked_until FROM host_state WHERE host = ?", (LINKEDIN_KEY,)
+        ).fetchone()
+        if row and (row["blocked_until"] or 0) > self.f.clock():
+            return GuestAnswer("cooldown", cooldown_until=row["blocked_until"])
         return None
 
-    def _block(self, reason: str, status: int | None = None) -> GuestAnswer:
-        until = self.f.clock() + LINKEDIN_COOLDOWN_S
+    def _block(self, reason: str, status: int | None = None, headers: dict | None = None,
+               outcome: str = "blocked") -> GuestAnswer:  # fmt: skip
+        """Start the cooldown: 30 minutes, or what Retry-After asks for when that is longer.
+
+        Retry-After is the remote side's text: only a plain number of seconds counts, and
+        only up to a day. A cooldown already running is never shortened.
+        """
+        wait = LINKEDIN_COOLDOWN_S
+        retry = str((headers or {}).get("retry-after") or "").strip()
+        if retry.isascii() and retry.isdigit() and len(retry) < 10:
+            wait = min(max(wait, int(retry)), LINKEDIN_MAX_COOLDOWN_S)
+        until = self.f.clock() + wait
         with tx(self.conn):
             self.conn.execute(
                 "INSERT INTO host_state (host, next_slot, blocked_until) VALUES (?, 0, ?) "
-                "ON CONFLICT (host) DO UPDATE SET blocked_until = excluded.blocked_until",
+                "ON CONFLICT (host) DO UPDATE SET blocked_until = "
+                "max(coalesce(host_state.blocked_until, 0), excluded.blocked_until)",
                 (LINKEDIN_KEY, until),
             )
+            until = self.conn.execute(
+                "SELECT blocked_until FROM host_state WHERE host = ?", (LINKEDIN_KEY,)
+            ).fetchone()["blocked_until"]
             log_event(
                 self.conn, self._stamp(), "linkedin_guest_cooldown",
                 f"{reason}: no LinkedIn request until {self._stamp(until)}",
             )  # fmt: skip
-        return GuestAnswer("blocked", http_status=status, cooldown_until=until)
+        return GuestAnswer(outcome, http_status=status, cooldown_until=until)
 
     def _send(self, url: str) -> tuple[int, dict[str, str], bytes]:
         headers = {
@@ -368,7 +392,7 @@ class LinkedInGuest:
             except UpstreamError:
                 return GuestAnswer("network_error", requests=requests), ""
             if status in LINKEDIN_BLOCK_STATUSES:
-                answer = self._block(f"http {status}", status)
+                answer = self._block(f"http {status}", status, headers)
             elif status in (301, 302, 303, 307, 308):
                 location = headers.get("location") or ""
                 target = urljoin(current, location) if location else ""
@@ -377,10 +401,15 @@ class LinkedInGuest:
                     continue
                 wall = policy.is_linkedin_authwall(target)
                 answer = self._block(
-                    "authwall redirect" if wall else "redirect off the job", status
+                    "authwall redirect" if wall else "redirect off the job", status, headers
                 )
             elif status == 200:
-                self._remember(url, current, 200, body, LINKEDIN_KEEP_S)
+                if len(body) > LINKEDIN_MAX_BODY:
+                    # Far larger than any posting: not parsed, and not kept.
+                    self._remember(url, current, 200, b"", self.config.negative_ttl_s)
+                    body = b""
+                else:
+                    self._remember(url, current, 200, body, LINKEDIN_KEEP_S)
                 answer = GuestAnswer("ok")
                 answer.requests = requests
                 return answer, body.decode("utf-8", errors="replace")
@@ -388,7 +417,9 @@ class LinkedInGuest:
                 self._remember(url, current, status, None, self.config.negative_ttl_s)
                 answer = GuestAnswer("not_found", http_status=status)
             else:
-                answer = GuestAnswer("upstream_error", http_status=status)
+                # 5xx and anything else unexpected: LinkedIn is not serving this now, so
+                # the next lookup does not ask again either.
+                answer = self._block(f"http {status}", status, headers, "upstream_error")
             answer.requests = requests
             return answer, ""
         answer = self._block("redirect loop")
@@ -398,8 +429,9 @@ class LinkedInGuest:
     def job(self, job_id: str) -> GuestAnswer:
         """Read one posting: the guest fragment, then the public page if that had none.
 
-        The second document is asked only after a plain miss. A block, a cooldown, the cap
-        or a network failure ends the lookup at once: nothing is retried.
+        The second document is asked only after a plain miss (404, or a page with no
+        posting on it). A block, an unexpected status, a cooldown, the cap or a network
+        failure ends the lookup at once: nothing is retried.
         """
         requests, last = 0, GuestAnswer("unreadable")
         for url in (policy.linkedin_guest_url(job_id), policy.linkedin_view_url(job_id)):
@@ -417,8 +449,14 @@ class LinkedInGuest:
                     blocked = self._block("login wall or challenge page", 200)
                     blocked.requests, blocked.job_id = requests, job_id
                     return blocked
+                # Kept for a day, not for good: the page may be a posting next time.
+                with tx(self.conn):
+                    self.conn.execute(
+                        "UPDATE fetch_cache SET ttl_s = ? WHERE url = ? AND ttl_s > ?",
+                        (self.config.negative_ttl_s, url, self.config.negative_ttl_s),
+                    )
                 answer.outcome = "unreadable"
-            if answer.outcome not in ("unreadable", "not_found", "upstream_error"):
+            if answer.outcome not in ("unreadable", "not_found"):
                 return answer
             # A miss is reported as the more telling of the two: gone rather than unreadable.
             if last.outcome != "not_found" or answer.outcome == "not_found":
@@ -444,19 +482,26 @@ class LinkedInGuest:
             status, headers, _ = self._send(url)
         except UpstreamError:
             return GuestAnswer("network_error", requests=1)
+        location = headers.get("location") or ""
+        redirect = urljoin(url, location) if location else ""
+        answer = None
         if status in LINKEDIN_BLOCK_STATUSES:
-            answer = self._block(f"http {status} on a short link", status)
+            answer = self._block(f"http {status} on a short link", status, headers)
+        elif status in (301, 302, 303, 307, 308):
+            if policy.is_linkedin_authwall(redirect):
+                answer = self._block("authwall redirect on a short link", status, headers)
+        elif status not in (200, 404, 410):
+            answer = self._block(
+                f"http {status} on a short link", status, headers, "upstream_error"
+            )
+        if answer:
             answer.requests = 1
             return answer
-        found = None
-        if status in (301, 302, 303, 307, 308):
-            location = headers.get("location") or ""
-            target = urls.classify(urljoin(url, location)) if location else None
-            if target and target.kind == "linkedin" and target.job_id:
-                found = target.job_id
+        target = urls.classify(redirect) if redirect else None
+        found = target.job_id if target and target.kind == "linkedin" else None
         if found:
             self._remember(url, policy.linkedin_view_url(found), 301, None, LINKEDIN_KEEP_S)
-        elif status < 500:
+        else:
             self._remember(url, url, 404, None, self.config.negative_ttl_s)
         return GuestAnswer(
             "ok" if found else "no_job", job_id=found, requests=1, http_status=status

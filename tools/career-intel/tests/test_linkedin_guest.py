@@ -93,6 +93,8 @@ class Parser(unittest.TestCase):
             '"https://www.linkedin.com/x?url=https%3A%2F%2Fwww.linkedin.com%2Fy%3Furl%3Dz"': None,
             '"http://careers.example.com/jobs/1"': None,
             '"javascript:alert(1)"': None,
+            '"https://user:pw@boards.greenhouse.io/a/jobs/123456"': None,
+            '"https://boards.greenhouse.io\\n/a/jobs/123456\\u0000"': None,
             "not json at all": None,
             "{}": None,
         }
@@ -118,6 +120,55 @@ class Parser(unittest.TestCase):
             '<span class="description__job-criteria-text">Full-time</span>'
         )
         self.assertEqual(linkedin_guest.parse(html).criteria, [])
+
+
+class ParserBounds(unittest.TestCase):
+    def test_long_fields_are_cut(self) -> None:
+        big = "A" * 150_000
+        page = linkedin_guest.parse(
+            f'<h1 class="topcard__title">{big}</h1><a class="topcard__org-name-link">{big}</a>'
+            f'<span class="topcard__flavor topcard__flavor--bullet">{big}</span>'
+            f'<div class="compensation__salary">{big}</div>'
+            f'<div class="show-more-less-html__markup"><p>{big}</p></div>'
+            '<h3 class="description__job-criteria-subheader">' + big + "</h3>"
+            '<span class="description__job-criteria-text">' + big + "</span>"
+        )
+        self.assertEqual(
+            (len(page.title), len(page.company), len(page.location), len(page.salary)),
+            (300, 200, 200, 200),
+        )
+        self.assertEqual(len(page.description), linkedin_guest.MAX_DESCRIPTION)
+        self.assertEqual([(len(k), len(v)) for k, v in page.criteria], [(80, 200)])
+
+    def test_hostile_markup_costs_little_and_yields_nothing_odd(self) -> None:
+        import time
+
+        n = 40_000
+        posting = (
+            '<h1 class="topcard__title">T</h1><div class="show-more-less-html__markup">d</div>'
+        )
+        documents = {
+            "unmatched end tags": "<a>" * 300 + "</b>" * n + posting,
+            "deep nesting": "<div>" * n + posting,
+            "deep description": '<h1 class="topcard__title">T</h1>'
+            '<div class="show-more-less-html__markup">' + "<b>" * n + "x",
+            "many repeated fields": posting + '<span class="topcard__flavor">x</span>' * n,
+            "many scripts": posting + "<script>x</script>" * n,
+        }
+        for label, document in documents.items():
+            self.assertLess(len(document), linkedin_guest.MAX_DOCUMENT, label)
+            started = time.perf_counter()
+            page = linkedin_guest.parse(document)
+            self.assertLess(time.perf_counter() - started, 5.0, label)
+            if page:
+                self.assertEqual(page.title, "T", label)
+        self.assertIsNone(linkedin_guest.parse("<div>" * n + posting))
+        self.assertEqual(linkedin_guest.parse(documents["unmatched end tags"]).title, "T")
+
+    def test_a_document_past_the_size_bound_is_not_parsed(self) -> None:
+        posting = fixture("linkedin_guest_fragment.html")
+        self.assertIsNotNone(linkedin_guest.parse(posting))
+        self.assertIsNone(linkedin_guest.parse(posting + " " * linkedin_guest.MAX_DOCUMENT))
 
 
 class Policy(AppCase):
@@ -356,6 +407,32 @@ class Resolve(GuestCase):
         self.assertEqual(again["linkedin_guest"]["requests"], 0)
         self.assertEqual(self.linkedin_calls(), [GUEST, VIEW])
 
+    def test_an_unreadable_answer_is_asked_for_again_after_a_day(self) -> None:
+        self.transport.routes[GUEST] = "<html><body><p>Something else entirely.</p></body></html>"
+        self.transport.routes[VIEW] = "<html><body><p>Still nothing.</p></body></html>"
+        self.run_cli("resolve", LINK)
+        rows = self.app.conn.execute("SELECT ttl_s FROM fetch_cache WHERE url LIKE '%linkedin%'")
+        self.assertEqual([r["ttl_s"] for r in rows], [self.config.negative_ttl_s] * 2)
+        self.clock.advance(self.config.negative_ttl_s + 1)
+        self.transport.routes[GUEST] = fixture("linkedin_guest_fragment.html")
+        _, trusted, _ = self.run_cli("resolve", LINK)
+        self.assertEqual(trusted["provenance"], "linkedin_guest")
+        self.assertEqual(self.linkedin_calls(), [GUEST, VIEW, GUEST])
+        kept = self.app.conn.execute("SELECT ttl_s FROM fetch_cache WHERE url = ?", (GUEST,))
+        self.assertEqual(kept.fetchone()["ttl_s"], fetch.LINKEDIN_KEEP_S)
+
+    def test_an_oversized_answer_is_neither_parsed_nor_kept(self) -> None:
+        huge = fixture("linkedin_guest_fragment.html") + "<!-- " + "x" * fetch.LINKEDIN_MAX_BODY
+        self.transport.routes[GUEST] = huge
+        self.transport.routes[VIEW] = huge
+        _, trusted, _ = self.run_cli("resolve", LINK)
+        self.assertEqual((trusted["status"], trusted["linkedin_guest"]["outcome"]),
+                         ("needs_sender_input", "unreadable"))  # fmt: skip
+        size = self.app.conn.execute("SELECT sum(length(body)) FROM fetch_cache").fetchone()[0]
+        self.assertEqual(size, 0)
+        self.run_cli("resolve", LINK)
+        self.assertEqual(self.linkedin_calls(), [GUEST, VIEW])
+
     def test_network_failure_is_not_retried(self) -> None:
         from career_intel.errors import UpstreamError
 
@@ -428,6 +505,69 @@ class Limits(GuestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual(untrusted, {})
                 self.blocked(trusted)
+
+    def test_retry_after_lengthens_the_cooldown_within_a_ceiling(self) -> None:
+        for header, seconds in (
+            ("7200", 7200),
+            ("60", 1800),  # never shorter than the 30 minutes
+            ("999999999", 86400),
+            ("99999999999999999999", 1800),
+            ("Wed, 21 Oct 2026 07:28:00 GMT", 1800),
+            ("-5", 1800),
+            ("1e9", 1800),
+            ("７２００", 1800),
+        ):
+            with self.subTest(header=header):
+                self.setUp()
+                self.transport.routes[GUEST] = (429, {"retry-after": header}, "")
+                _, trusted, _ = self.run_cli("resolve", LINK)
+                self.assertEqual(trusted["linkedin_guest"]["outcome"], "blocked")
+                row = self.app.conn.execute(
+                    "SELECT blocked_until FROM host_state WHERE host = 'linkedin_guest'"
+                ).fetchone()
+                self.assertEqual(row["blocked_until"] - self.clock.t, seconds)
+
+    def test_a_later_block_never_shortens_a_running_cooldown(self) -> None:
+        guest_client = self.app.fetcher.linkedin
+        long = guest_client._block("first", 429, {"retry-after": "7200"})
+        short = guest_client._block("second", 429)
+        self.assertEqual(short.cooldown_until, long.cooldown_until)
+        self.assertEqual(long.cooldown_until, self.clock.t + 7200)
+
+    def test_a_server_error_stops_the_lookup_and_is_not_asked_again(self) -> None:
+        for status in (500, 502, 503, 400, 204):
+            with self.subTest(status=status):
+                self.setUp()
+                self.transport.routes[GUEST] = (status, {"retry-after": "3600"}, "oops")
+                self.transport.routes[VIEW] = fixture("linkedin_view_page.html")
+                code, trusted, _ = self.run_cli("resolve", LINK)
+                self.assertEqual((code, trusted["status"]), (0, "needs_sender_input"))
+                self.assertEqual(trusted["linkedin_guest"]["outcome"], "upstream_error")
+                self.assertTrue(trusted["linkedin_guest"]["cooldown_until"])
+                row = self.app.conn.execute(
+                    "SELECT blocked_until FROM host_state WHERE host = 'linkedin_guest'"
+                ).fetchone()
+                self.assertEqual(row["blocked_until"] - self.clock.t, 3600)
+                for _ in range(3):
+                    _, again, _ = self.run_cli("resolve", LINK)
+                    self.assertEqual(again["linkedin_guest"]["outcome"], "cooldown")
+                self.assertEqual(self.linkedin_calls(), [GUEST])
+
+    def test_a_block_that_lands_while_waiting_for_the_slot_is_honored(self) -> None:
+        self.transport.routes[guest(OTHER)] = fixture("linkedin_guest_missing_fields.html")
+        self.run_cli("resolve", LINK)
+        guest_client = self.app.fetcher.linkedin
+
+        def blocked_meanwhile(seconds: float) -> None:
+            # Another run is turned away while this one sleeps until its slot.
+            self.clock.sleep(seconds)
+            guest_client._block("http 429 seen by another run", 429)
+
+        self.app.fetcher.sleep = blocked_meanwhile
+        code, trusted, _ = self.run_cli("resolve", view(OTHER))
+        self.assertEqual((code, trusted["status"]), (0, "needs_sender_input"))
+        self.assertEqual(trusted["linkedin_guest"]["outcome"], "cooldown")
+        self.assertEqual(self.linkedin_calls(), [GUEST])
 
     def test_authwall_redirect_is_a_block_and_is_not_followed(self) -> None:
         self.transport.routes[GUEST] = (302, {"location": AUTHWALL}, "")
@@ -588,6 +728,25 @@ class OriginalPosting(GuestCase):
             (cached["status"], cached["source"]), ("resolved_from_cache", "greenhouse")
         )
 
+    def test_an_apply_link_to_another_job_does_not_replace_the_posting(self) -> None:
+        # LinkedIn's "Data Engineer" must not become Greenhouse's "Senior Applied AI Engineer".
+        page = fixture("linkedin_guest_apply_greenhouse.html").replace(
+            "Senior Applied AI Engineer", "Data Engineer"
+        )
+        self.transport.routes[guest(OTHER)] = page.replace("Scale AI", "Northwind Labs")
+        code, trusted, untrusted = self.run_cli("resolve", view(OTHER))
+        self.assertEqual(code, 0)
+        self.assertEqual((trusted["source"], trusted["provenance"]), ("linkedin", "linkedin_guest"))
+        self.assertEqual(trusted["linkedin_guest"]["outcome"], "linkedin_page")
+        self.assertEqual(untrusted["title"], "Data Engineer")
+        self.assertIn(GH_JOB, self.transport.urls())
+        rows = self.app.conn.execute("SELECT source, title FROM v_jobs_all").fetchall()
+        self.assertEqual([tuple(r) for r in rows], [("linkedin", "Data Engineer")])
+        ref = self.app.conn.execute(
+            "SELECT job_id FROM job_refs WHERE ref = ?", (OTHER,)
+        ).fetchone()
+        self.assertEqual(ref["job_id"], trusted["job_id"])
+
     def test_company_and_title_found_on_an_ats_board_win_over_the_copy(self) -> None:
         page = fixture("linkedin_guest_fragment.html")
         self.transport.routes[GUEST] = page.replace("Northwind Labs", "Cohere").replace(
@@ -675,6 +834,42 @@ class ShortLinks(GuestCase):
                 self.assertEqual(untrusted, {})
                 self.assertEqual(self.transport.urls(), [self.SHORT])
                 self.assertIsNone(self.state()["cooldown_until"])
+
+    def test_a_short_link_to_the_login_wall_is_a_block(self) -> None:
+        self.transport.routes[self.SHORT] = (302, {"location": AUTHWALL}, "")
+        _, trusted, _ = self.run_cli("resolve", self.SHORT)
+        self.assertEqual(trusted["linkedin_guest"]["outcome"], "blocked")
+        self.assertTrue(self.state()["cooldown_until"])
+        self.assertEqual(self.transport.urls(), [self.SHORT])
+        self.assertEqual(self.app.conn.execute("SELECT count(*) FROM fetch_cache").fetchone()[0], 0)
+
+    def test_a_server_error_on_a_short_link_is_an_upstream_error(self) -> None:
+        self.transport.routes[self.SHORT] = (503, {}, "")
+        _, trusted, _ = self.run_cli("resolve", self.SHORT)
+        self.assertEqual(trusted["linkedin_guest"]["outcome"], "upstream_error")
+        self.assertTrue(self.state()["cooldown_until"])
+        self.assertEqual(self.app.conn.execute("SELECT count(*) FROM fetch_cache").fetchone()[0], 0)
+        # Once LinkedIn answers again, the same link resolves: the failure was not cached.
+        self.clock.advance(1801)
+        self.transport.routes[self.SHORT] = (301, {"location": VIEW}, "")
+        _, trusted, _ = self.run_cli("resolve", self.SHORT)
+        self.assertEqual(trusted["linkedin_job_id"], JOB)
+
+    def test_a_resolved_short_link_survives_cache_pruning(self) -> None:
+        self.transport.routes[self.SHORT] = (301, {"location": VIEW}, "")
+        _, first, _ = self.run_cli("resolve", self.SHORT)
+        self.app.conn.execute("DELETE FROM jobs WHERE id = ?", (first["job_id"],))
+        self.clock.advance(400 * 86400)
+        for n in range(db.CACHE_MAX_ROWS + 20):
+            self.app.conn.execute(
+                "INSERT INTO fetch_cache (url, final_url, status, body, fetched_at, ttl_s) "
+                "VALUES (?, ?, 200, x'00', ?, 60)",
+                (f"https://careers.example.com/{n}", "x", self.clock.t + n),
+            )
+        db.prune_cache(self.app.conn, self.clock.t + 1000)
+        _, again, _ = self.run_cli("resolve", self.SHORT)
+        self.assertEqual((again["linkedin_job_id"], again["linkedin_guest"]["requests"]), (JOB, 0))
+        self.assertEqual(self.linkedin_calls(), [self.SHORT, GUEST])
 
     def test_a_blocked_short_link_starts_the_cooldown(self) -> None:
         self.transport.routes[self.SHORT] = (999, {}, "")

@@ -299,7 +299,8 @@ def log_event(conn: sqlite3.Connection, at: str, kind: str, detail: str = "") ->
 
 # A linkedin_guest answer is kept for good (one request per job id, ever), so it is outside
 # the caps. The daily cap on that source bounds how fast these rows can grow.
-KEPT_URLS = "https://www.linkedin.com/jobs%"
+KEPT_URLS = ("https://www.linkedin.com/jobs%", "https://lnkd.in/%")
+_NOT_KEPT = " AND ".join("url NOT LIKE ?" for _ in KEPT_URLS)
 
 
 def prune_cache(conn: sqlite3.Connection, now: float) -> None:
@@ -309,14 +310,14 @@ def prune_cache(conn: sqlite3.Connection, now: float) -> None:
     )
     conn.execute(
         "DELETE FROM fetch_cache WHERE url IN (SELECT url FROM fetch_cache "
-        "WHERE url NOT LIKE ? ORDER BY fetched_at DESC, url LIMIT -1 OFFSET ?)",
-        (KEPT_URLS, CACHE_MAX_ROWS),
+        f"WHERE {_NOT_KEPT} ORDER BY fetched_at DESC, url LIMIT -1 OFFSET ?)",
+        (*KEPT_URLS, CACHE_MAX_ROWS),
     )
     total = 0
     for row in conn.execute(
-        "SELECT url, length(body) AS size FROM fetch_cache WHERE url NOT LIKE ? "
+        f"SELECT url, length(body) AS size FROM fetch_cache WHERE {_NOT_KEPT} "
         "ORDER BY fetched_at DESC, url",
-        (KEPT_URLS,),
+        KEPT_URLS,
     ).fetchall():
         total += row["size"] or 0
         if total > CACHE_MAX_BYTES:
