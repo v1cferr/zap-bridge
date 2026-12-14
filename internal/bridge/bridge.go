@@ -50,7 +50,10 @@ type Bridge struct {
 	Policy  *Policy
 	Store   *store.Store
 	Senders JIDSet
-	Prefix  string
+	// DMTargets lists the private chats (phone JIDs and LIDs) POST /send may write
+	// to besides active groups. Inbound direct messages are still ignored.
+	DMTargets JIDSet
+	Prefix    string
 	// NoReplyTrigger stops a reply quoting the bot from calling it; only the prefix
 	// and a mention of the bot do. The zero value keeps replies as triggers.
 	NoReplyTrigger bool

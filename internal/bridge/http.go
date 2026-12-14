@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -61,18 +62,26 @@ func (b *Bridge) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 	chat, err := types.ParseJID(strings.TrimSpace(req.Chat))
 	if err != nil || req.Chat == "" {
-		writeError(w, http.StatusBadRequest, "chat must be a group JID")
+		writeError(w, http.StatusBadRequest, "chat must be a group JID or a dm_targets JID")
 		return
 	}
-	// The group check comes first: nothing else about the request matters if the
+	// The chat check comes first: nothing else about the request matters if the
 	// chat is not one the bridge is allowed to speak in.
+	dm := false
 	if status := b.Policy.Status(r.Context(), chat); !status.Active() {
-		b.Log.Warn("send refused: chat not active", "chat", chat.String(), "status", status.String())
-		writeError(w, http.StatusForbidden, "chat is not an active group ("+status.String()+")")
-		return
+		if !b.dmAllowed(r.Context(), chat) {
+			b.Log.Warn("send refused: chat not active", "chat", redactJID(chat), "status", status.String())
+			writeError(w, http.StatusForbidden, "chat is not an active group or a dm_targets entry ("+status.String()+")")
+			return
+		}
+		dm, chat = true, chat.ToNonAD()
 	}
 	if strings.TrimSpace(req.Text) == "" {
 		writeError(w, http.StatusBadRequest, "text is empty")
+		return
+	}
+	if dm {
+		b.sendDM(w, r, chat, req)
 		return
 	}
 
@@ -114,6 +123,54 @@ func (b *Bridge) handleSend(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, SendResponse{ID: id, Timestamp: now})
+}
+
+// dmAllowed reports whether chat is a private chat listed in DMTargets, either as
+// given or through its other address (the LID of a phone JID, or the phone JID of a
+// LID) recorded in the local LID store. Groups and other servers never match.
+func (b *Bridge) dmAllowed(ctx context.Context, chat types.JID) bool {
+	if len(b.DMTargets) == 0 || (chat.Server != types.DefaultUserServer && chat.Server != types.HiddenUserServer) {
+		return false
+	}
+	if b.DMTargets.Has(chat) {
+		return true
+	}
+	alt := b.WA.AltJID(ctx, chat.ToNonAD())
+	if alt.Server != types.DefaultUserServer && alt.Server != types.HiddenUserServer {
+		return false
+	}
+	return b.DMTargets.Has(alt)
+}
+
+// sendDM sends text to a dm_targets chat. Direct messages are not stored (inbound
+// ones never are, so there is nothing to quote and no reaction to clear), and the
+// log names the target only by its last digits, never the text.
+func (b *Bridge) sendDM(w http.ResponseWriter, r *http.Request, chat types.JID, req SendRequest) {
+	if req.QuoteID != "" {
+		writeError(w, http.StatusBadRequest, "quote_id is not supported for direct messages")
+		return
+	}
+	id, err := b.WA.SendText(r.Context(), chat, req.Text, nil)
+	if err != nil {
+		b.Log.Error("send dm", "target", redactJID(chat), "err", err)
+		writeError(w, http.StatusBadGateway, "whatsapp send failed: "+err.Error())
+		return
+	}
+	b.Log.Info("sent dm", "target", redactJID(chat), "id", id)
+	writeJSON(w, http.StatusOK, SendResponse{ID: id, Timestamp: time.Now().UTC()})
+}
+
+// redactJID keeps group JIDs whole and shortens a user JID to its last 4 digits, so
+// logs do not hold phone numbers.
+func redactJID(jid types.JID) string {
+	if jid.Server == types.GroupServer {
+		return jid.String()
+	}
+	user := jid.User
+	if len(user) > 4 {
+		user = "…" + user[len(user)-4:]
+	}
+	return user + "@" + jid.Server
 }
 
 func (b *Bridge) handleMessages(w http.ResponseWriter, r *http.Request) {

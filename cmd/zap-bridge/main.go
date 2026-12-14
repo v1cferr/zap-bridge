@@ -294,6 +294,13 @@ func runBridge(ctx context.Context, opts options) error {
 	if err != nil {
 		return fmt.Errorf("config allowed_senders: %w", err)
 	}
+	dmTargets, err := bridge.ParseJIDSet(cfg.DMTargets)
+	if err != nil {
+		return fmt.Errorf("config dm_targets: %w", err)
+	}
+	if len(dmTargets) > 0 {
+		logger.Info("POST /send may also write to direct messages", "dm_targets", len(dmTargets))
+	}
 	if len(senders) == 0 && cfg.SenderPolicy == config.SenderPolicyAllowlist {
 		logger.Warn("allowed_senders is empty: messages are stored but nobody can call the bot")
 	}
@@ -329,7 +336,7 @@ func runBridge(ctx context.Context, opts options) error {
 	defer cancel(nil)
 
 	b := &bridge.Bridge{
-		WA: cli, Policy: policy, Store: st, Senders: senders, Prefix: cfg.Prefix,
+		WA: cli, Policy: policy, Store: st, Senders: senders, DMTargets: dmTargets, Prefix: cfg.Prefix,
 		Notifier: bridge.NewWebhook(cfg.WebhookURL, logger), Log: logger,
 		RefusalText: cfg.RefusalText, NoReplyTrigger: !cfg.ReplyTriggerEnabled(),
 		SenderPolicy: cfg.SenderPolicy, MonthlyQuota: cfg.MonthlyQuota, QuotaText: cfg.QuotaText,
