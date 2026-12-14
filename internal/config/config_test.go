@@ -191,3 +191,43 @@ func TestReplyTrigger(t *testing.T) {
 		}
 	}
 }
+
+func TestDMTargets(t *testing.T) {
+	cfg, err := Load(writeConfig(t, `owner = ["5511999999999@s.whatsapp.net"]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.DMTargets) != 0 {
+		t.Fatalf("dm_targets must default to empty, and the owner must not imply one: %v", cfg.DMTargets)
+	}
+
+	cfg, err = Load(writeConfig(t, `dm_targets = [
+  " 5511999999999@s.whatsapp.net ",
+  "123456789012345@lid",
+  "5511999999999@s.whatsapp.net",
+]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"5511999999999@s.whatsapp.net", "123456789012345@lid"}
+	if len(cfg.DMTargets) != len(want) || cfg.DMTargets[0] != want[0] || cfg.DMTargets[1] != want[1] {
+		t.Fatalf("dm_targets must be trimmed and deduplicated: %q", cfg.DMTargets)
+	}
+
+	for _, bad := range []string{
+		"120363000000000000@g.us",
+		"status@broadcast",
+		"120363000000000000@newsletter",
+		"5511999999999",
+		"@s.whatsapp.net",
+		"5511999999999:3@s.whatsapp.net",
+		"5511999999999@s.whatsapp.net.evil",
+		"+5511999999999@s.whatsapp.net",
+		"alice@lid",
+		"",
+	} {
+		if _, err := Load(writeConfig(t, `dm_targets = ["`+bad+`"]`)); err == nil {
+			t.Errorf("dm_targets entry %q must be rejected", bad)
+		}
+	}
+}
