@@ -107,9 +107,17 @@ be used to make the bot spam a group. A group whose lookup failed gets no refusa
 - **Dedicated number.** Link a number used only by the bot, never a personal account. If
   WhatsApp bans it, nothing else is lost.
 - **Allowlists, default deny.** Only active groups are stored and answered in; only
-  `allowed_senders` can trigger. `POST /send` refuses (403) any chat that is not an active
-  group, before looking at the rest of the request, so a confused or compromised caller cannot
-  make the bot write anywhere else.
+  `allowed_senders` can trigger. `POST /send` refuses (403) any chat that is neither an active
+  group nor listed in `dm_targets`, before looking at the rest of the request, so a confused
+  or compromised caller cannot make the bot write anywhere else.
+- **Direct messages: explicit, outbound only.** `dm_targets` (empty by default) lists the
+  private chats `POST /send` may write to, for example reminders to the owner. Nothing is
+  implicit: `owner` does not make the owner a target, and a target is matched only as listed
+  or through the other address (phone JID or LID) the local LID store records for that same
+  entry. Inbound direct messages are still never stored and never call the bot. Proactive
+  messages to private chats carry more ban risk than replies in groups, so keep the list to
+  the owner and the volume low. Each DM send is logged at INFO with the target cut to its
+  last 4 digits, never the text; DMs are not stored and cannot use `quote_id`.
 - **`owner_admin` trade-off.** With `group_policy = "owner_admin"` the set of served groups is
   no longer written down: the bridge stores every message of every group where the owner is an
   admin and the bot is a member, and the Orca bot can read them through `GET /messages`. Anyone
@@ -236,6 +244,7 @@ $EDITOR ~/.config/zap-bridge/config.toml
 | `owner`               | (required for owner_admin)  | The owner's phone JID and LID (`owner_admin`, `members`).     |
 | `allowed_groups`      | (required for allowlist)    | Group JIDs (`…@g.us`) always served.                          |
 | `allowed_senders`     | empty (nobody can trigger)  | Phone JIDs (`…@s.whatsapp.net`) and/or LIDs (`…@lid`).        |
+| `dm_targets`          | empty (no DMs)              | Phone JIDs and/or LIDs `POST /send` may also write to.        |
 | `refusal_text`        | "Só funciono em grupos…"    | Reply to a call in a group that is not active (owner_admin).  |
 | `sender_policy`       | `allowlist`                 | `allowlist` or `members` (see above).                         |
 | `monthly_quota`       | `10`                        | Calls per member per month, under `members`.                  |
@@ -473,12 +482,20 @@ Bound to `listen` (default `127.0.0.1:8787`). All bodies are JSON; errors are
 Sends `text` to `chat`, as a reply to `quote_id` when given, then clears the ⏳ reaction on the
 quoted message. Returns `200 {"id": "<new message id>", "timestamp": "..."}`.
 
-| Status | When                                                        |
-| ------ | ----------------------------------------------------------- |
-| 400    | Bad JSON, unknown field, missing `chat` or empty `text`.    |
-| 403    | `chat` is not an active group. Nothing is sent.             |
-| 404    | `quote_id` is not a stored message of that chat.            |
-| 502    | WhatsApp refused or failed to send.                         |
+`chat` may also be a private chat listed in `dm_targets` (`…@s.whatsapp.net` or `…@lid`):
+
+```json
+{ "chat": "5511999999999@s.whatsapp.net", "text": "Reminder: dentist at 3 pm." }
+```
+
+A direct message is sent without quoting, is not stored, and is logged without its text.
+
+| Status | When                                                                       |
+| ------ | -------------------------------------------------------------------------- |
+| 400    | Bad JSON, unknown field, missing `chat`, empty `text`, `quote_id` in a DM. |
+| 403    | `chat` is neither an active group nor in `dm_targets`. Nothing is sent.    |
+| 404    | `quote_id` is not a stored message of that chat.                           |
+| 502    | WhatsApp refused or failed to send.                                        |
 
 ### `GET /messages?chat=&since=&limit=`
 
