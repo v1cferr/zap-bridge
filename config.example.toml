@@ -33,6 +33,15 @@ allowed_senders = [
   # "123456789012345@lid",
 ]
 
+# Private chats POST /send may also write to, for example reminders to the owner. Empty by
+# default: nothing is implicit, and owner does not make the owner a target. Phone JIDs and
+# LIDs are accepted; a listed phone JID also matches its LID once the bot has seen it, and
+# the other way round. Groups are refused here. Inbound DMs are still never stored and never
+# call the bot. Proactive DMs carry more ban risk than group replies: list only the owner.
+# dm_targets = [
+#   "5511999999999@s.whatsapp.net",
+# ]
+
 # Who may call the bot in an active group:
 #   "allowlist" (default) only allowed_senders.
 #   "members"   any member of the group. owner: no quota, no notice. allowed_senders: no

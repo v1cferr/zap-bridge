@@ -75,6 +75,10 @@ type Config struct {
 	// Both phone JIDs (…@s.whatsapp.net) and LIDs (…@lid) are accepted. Under
 	// SenderPolicyMembers they are the trusted senders: no quota, but notified.
 	AllowedSenders []string `toml:"allowed_senders"`
+	// DMTargets lists the private chats POST /send may write to, besides active
+	// groups: phone JIDs (…@s.whatsapp.net) and LIDs (…@lid). Empty by default; the
+	// owner is not implied. Load normalizes and validates every entry.
+	DMTargets []string `toml:"dm_targets"`
 	// SenderPolicy is SenderPolicyAllowlist (the default) or SenderPolicyMembers.
 	SenderPolicy string `toml:"sender_policy"`
 	// MonthlyQuota is how many calls a member may make per calendar month
@@ -205,6 +209,11 @@ func Load(path string) (*Config, error) {
 	default:
 		return nil, fmt.Errorf("config: group_policy %q must be %q or %q", cfg.GroupPolicy, PolicyAllowlist, PolicyOwnerAdmin)
 	}
+	targets, err := parseDMTargets(cfg.DMTargets)
+	if err != nil {
+		return nil, err
+	}
+	cfg.DMTargets = targets
 	if err := checkLoopback(cfg.Listen); err != nil {
 		return nil, err
 	}
@@ -227,6 +236,39 @@ func (c *Config) ValidateForRun() error {
 		return fmt.Errorf("config: webhook_url is empty; set it in the file or in $%s", WebhookURLEnv)
 	}
 	return nil
+}
+
+// parseDMTargets validates dm_targets and returns each entry in canonical form
+// (user@server, no device). Only plain user JIDs are accepted: a phone JID
+// (digits@s.whatsapp.net) or a LID (digits@lid). Groups, newsletters, broadcasts and
+// device-specific JIDs are refused, so a typo cannot open a chat nobody meant to list.
+func parseDMTargets(entries []string) ([]string, error) {
+	out := make([]string, 0, len(entries))
+	seen := map[string]bool{}
+	for _, raw := range entries {
+		entry := strings.TrimSpace(raw)
+		user, server, ok := strings.Cut(entry, "@")
+		if !ok || user == "" || !isDigits(user) {
+			return nil, fmt.Errorf("config: dm_targets entry %q must be digits@s.whatsapp.net or digits@lid", raw)
+		}
+		if server != "s.whatsapp.net" && server != "lid" {
+			return nil, fmt.Errorf("config: dm_targets entry %q is not a private chat; only phone JIDs (@s.whatsapp.net) and LIDs (@lid) are accepted", raw)
+		}
+		if !seen[entry] {
+			seen[entry] = true
+			out = append(out, entry)
+		}
+	}
+	return out, nil
+}
+
+func isDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // checkLoopback refuses any listen address that is not on the loopback interface,

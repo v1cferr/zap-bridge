@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -353,6 +354,75 @@ func TestSendRefusesChatNotAllowed(t *testing.T) {
 	}
 	if len(wa.sent) != 0 {
 		t.Fatal("nothing may be sent to a chat outside the allowlist")
+	}
+}
+
+func TestSendDMTargets(t *testing.T) {
+	b, wa, _ := newTestBridge(t)
+	var logs bytes.Buffer
+	b.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	// Alice is listed by phone JID only; Bob is not listed at all.
+	b.DMTargets, _ = ParseJIDSet([]string{alicePhone.String()})
+	send := func(chat, extra string) int {
+		rec, _ := doJSON(t, b.Handler(), "POST", "/send", `{"chat":"`+chat+`","text":"secret reminder"`+extra+`}`)
+		return rec.Code
+	}
+
+	if code := send(alicePhone.String(), ""); code != http.StatusOK {
+		t.Fatalf("listed phone JID: want 200, got %d", code)
+	}
+	if code := send("5511911111111:3@s.whatsapp.net", ""); code != http.StatusOK {
+		t.Fatalf("device JID of a listed target: want 200, got %d", code)
+	}
+	// Her LID is only accepted once the LID store links it to the listed phone JID.
+	if code := send(aliceLID.String(), ""); code != http.StatusForbidden {
+		t.Fatalf("unlinked LID: want 403, got %d", code)
+	}
+	wa.alts = map[types.JID]types.JID{aliceLID: alicePhone, alicePhone: aliceLID}
+	if code := send(aliceLID.String(), ""); code != http.StatusOK {
+		t.Fatalf("LID of a listed phone JID: want 200, got %d", code)
+	}
+	for _, chat := range []string{bobPhone.String(), otherGroup.String(), "status@broadcast"} {
+		if code := send(chat, ""); code != http.StatusForbidden {
+			t.Fatalf("%s: want 403, got %d", chat, code)
+		}
+	}
+	if code := send(alicePhone.String(), `,"quote_id":"Q1"`); code != http.StatusBadRequest {
+		t.Fatalf("quote_id in a DM: want 400, got %d", code)
+	}
+
+	want := []types.JID{alicePhone, alicePhone, aliceLID}
+	if len(wa.sent) != len(want) {
+		t.Fatalf("want %d sends, got %+v", len(want), wa.sent)
+	}
+	for i, s := range wa.sent {
+		if s.chat != want[i] || s.quote != nil || s.text != "secret reminder" {
+			t.Fatalf("send %d: unexpected %+v", i, s)
+		}
+	}
+	if stored(t, b, alicePhone)+stored(t, b, aliceLID) != 0 {
+		t.Fatal("direct messages must not be stored")
+	}
+	out := logs.String()
+	if strings.Contains(out, "secret reminder") || strings.Contains(out, alicePhone.User) || strings.Contains(out, bobPhone.User) {
+		t.Fatalf("logs must not hold the text or a full number:\n%s", out)
+	}
+	if !strings.Contains(out, "sent dm") || !strings.Contains(out, "…1111@s.whatsapp.net") {
+		t.Fatalf("each DM send must be logged with a redacted target:\n%s", out)
+	}
+}
+
+func TestSendDMTargetByLID(t *testing.T) {
+	b, wa, _ := newTestBridge(t)
+	b.DMTargets, _ = ParseJIDSet([]string{aliceLID.String()})
+	wa.alts = map[types.JID]types.JID{alicePhone: aliceLID, aliceLID: alicePhone}
+	for _, chat := range []types.JID{aliceLID, alicePhone} {
+		if rec, _ := doJSON(t, b.Handler(), "POST", "/send", `{"chat":"`+chat.String()+`","text":"hi"}`); rec.Code != http.StatusOK {
+			t.Fatalf("%s: want 200, got %d", chat, rec.Code)
+		}
+	}
+	if rec, _ := doJSON(t, b.Handler(), "POST", "/send", `{"chat":"`+bobPhone.String()+`","text":"hi"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("unlisted DM: want 403, got %d", rec.Code)
 	}
 }
 
