@@ -26,6 +26,9 @@ const (
 	DefaultListen = "127.0.0.1:8787"
 	// DefaultRefusalText is the reply to a call in a group the bridge does not serve.
 	DefaultRefusalText = "Só funciono em grupos em que o Victor é admin."
+	// DefaultOwnerOnlyRefusalText is the reply to a call by anyone but the owner in an
+	// owner-member group.
+	DefaultOwnerOnlyRefusalText = "Aqui só o Victor pode me chamar."
 	// DefaultMediaMaxMB is the largest media file downloaded, in megabytes.
 	DefaultMediaMaxMB = 64
 	// DefaultTranscribeLanguage is the whisper language for audio transcripts.
@@ -75,6 +78,10 @@ type Config struct {
 	AllowedGroups []string `toml:"allowed_groups"`
 	// RefusalText is the reply to a call in a group that is not served (PolicyOwnerAdmin).
 	RefusalText string `toml:"refusal_text"`
+	// OwnerOnlyRefusalText is the reply to a call by anyone but the owner in an
+	// owner-member group. Nil (unset) means DefaultOwnerOnlyRefusalText and an empty
+	// string means RefusalText; read it through OwnerOnlyRefusal.
+	OwnerOnlyRefusalText *string `toml:"owner_only_refusal_text"`
 	// AllowedSenders lists the user JIDs allowed to trigger the bot.
 	// Both phone JIDs (…@s.whatsapp.net) and LIDs (…@lid) are accepted. Under
 	// SenderPolicyMembers they are the trusted senders: no quota, but notified.
@@ -294,6 +301,18 @@ func checkLoopback(addr string) error {
 
 // ReplyTriggerEnabled reports whether a reply to the bot calls it (default true).
 func (c *Config) ReplyTriggerEnabled() bool { return c.ReplyTrigger == nil || *c.ReplyTrigger }
+
+// OwnerOnlyRefusal returns the refusal for an owner-member group: owner_only_refusal_text,
+// its default when unset, or refusal_text when it is set to "".
+func (c *Config) OwnerOnlyRefusal() string {
+	switch {
+	case c.OwnerOnlyRefusalText == nil:
+		return DefaultOwnerOnlyRefusalText
+	case *c.OwnerOnlyRefusalText == "":
+		return c.RefusalText
+	}
+	return *c.OwnerOnlyRefusalText
+}
 
 // MediaMaxBytes returns media_max_mb in bytes.
 func (c *Config) MediaMaxBytes() int64 { return int64(c.MediaMaxMB) << 20 }

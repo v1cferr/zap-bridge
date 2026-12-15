@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
@@ -17,6 +18,7 @@ func newOwnerMemberBridge(t *testing.T) (*Bridge, *fakeWA, *fakeNotifier, *clock
 	t.Helper()
 	b, wa, nt, clk := newOwnerBridge(t)
 	b.Policy.OwnerMemberGroups = true
+	b.OwnerOnlyRefusalText = "Aqui só o Victor pode me chamar."
 	return b, wa, nt, clk
 }
 
@@ -95,8 +97,8 @@ func TestOwnerMemberGroupRefusesEveryoneElse(t *testing.T) {
 	if len(nt.sent) != 0 || len(wa.reactions) != 0 {
 		t.Fatalf("a call by someone else must not react nor call the webhook: %d webhooks, %+v", len(nt.sent), wa.reactions)
 	}
-	if len(wa.sent) != 1 || wa.sent[0].text != b.RefusalText || wa.sent[0].quote == nil || wa.sent[0].quote.ID != "M1" {
-		t.Fatalf("want one quoted refusal per hour, got %+v", wa.sent)
+	if len(wa.sent) != 1 || wa.sent[0].text != b.OwnerOnlyRefusalText || wa.sent[0].quote == nil || wa.sent[0].quote.ID != "M1" {
+		t.Fatalf("want one quoted owner-only refusal per hour, got %+v", wa.sent)
 	}
 	if n := stored(t, b, plainGroup); n != 2 {
 		t.Fatalf("the refused calls are still stored as group context, got %d", n)
@@ -167,6 +169,38 @@ func TestOwnerMemberGroupHTTP(t *testing.T) {
 	}
 	if got := chatsOf("messages", "/messages"); got[plainGroup.String()] != 0 {
 		t.Fatalf("old rows stay scoped: %v", got)
+	}
+}
+
+func TestOwnerOnlyRefusalText(t *testing.T) {
+	b, wa, _, clk := newOwnerMemberBridge(t)
+	ctx := context.Background()
+	// A group where the owner is absent keeps the plain refusal.
+	wa.members[otherGroup] = []types.GroupParticipant{admin(bobPhone)}
+	b.HandleMessage(ctx, textMsg(otherGroup, alicePhone, "O1", "/zap hi"))
+	b.HandleMessage(ctx, textMsg(plainGroup, alicePhone, "P1", "/zap hi"))
+	b.Wait()
+	if len(wa.sent) != 2 {
+		t.Fatalf("want one refusal per group, got %+v", wa.sent)
+	}
+	for _, s := range wa.sent {
+		want := b.RefusalText
+		if s.chat == plainGroup {
+			want = b.OwnerOnlyRefusalText
+		}
+		if s.text != want {
+			t.Fatalf("refusal in %s: got %q, want %q", s.chat, s.text, want)
+		}
+	}
+
+	// Empty falls back to refusal_text, with the same hourly limit.
+	b.OwnerOnlyRefusalText = ""
+	clk.Add(RefusalInterval + time.Second)
+	b.HandleMessage(ctx, textMsg(plainGroup, alicePhone, "P2", "/zap again"))
+	b.HandleMessage(ctx, textMsg(plainGroup, bobPhone, "P3", "/zap again"))
+	b.Wait()
+	if len(wa.sent) != 3 || wa.sent[2].text != b.RefusalText || wa.sent[2].quote.ID != "P2" {
+		t.Fatalf("empty owner-only text falls back to refusal_text once an hour: %+v", wa.sent)
 	}
 }
 

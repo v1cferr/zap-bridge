@@ -63,6 +63,9 @@ type Bridge struct {
 	Log            *slog.Logger
 	// RefusalText answers a call in a group the policy refuses. Empty disables it.
 	RefusalText string
+	// OwnerOnlyRefusalText answers a call by anyone but the owner in an owner-member
+	// group. Empty falls back to RefusalText.
+	OwnerOnlyRefusalText string
 	// Media downloads the media of served groups. Nil disables media handling.
 	Media *Media
 	// Processor transcribes audio and extracts video frames in the background. Optional.
@@ -315,10 +318,16 @@ func (b *Bridge) callsBot(info types.MessageInfo, c content) bool {
 		(!b.NoReplyTrigger && c.quotedID != "" && c.quotedSender != "" && Mentions([]string{c.quotedSender}, own...))
 }
 
-// refuse replies once with RefusalText, quoting the call, unless the group was
-// already refused within RefusalInterval. It never reacts and never calls the webhook.
+// refuse replies once with the refusal text, quoting the call, unless the group was
+// already refused within RefusalInterval. An owner-member group gets
+// OwnerOnlyRefusalText (RefusalText when empty), any other group RefusalText. It never
+// reacts and never calls the webhook.
 func (b *Bridge) refuse(ctx context.Context, info types.MessageInfo, c content, status GroupStatus) {
-	if b.RefusalText == "" {
+	text := b.RefusalText
+	if status.OwnerOnly() && b.OwnerOnlyRefusalText != "" {
+		text = b.OwnerOnlyRefusalText
+	}
+	if text == "" {
 		return
 	}
 	chat := normalize(info.Chat)
@@ -340,7 +349,7 @@ func (b *Bridge) refuse(ctx context.Context, info types.MessageInfo, c content, 
 	b.wg.Add(1)
 	go func() {
 		defer b.wg.Done()
-		if _, err := b.WA.SendText(ctx, info.Chat, b.RefusalText, quote); err != nil {
+		if _, err := b.WA.SendText(ctx, info.Chat, text, quote); err != nil {
 			b.Log.Warn("send refusal", "chat", chat.String(), "err", err)
 		}
 	}()
