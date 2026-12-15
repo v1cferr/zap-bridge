@@ -299,7 +299,7 @@ func runBridge(ctx context.Context, opts options) error {
 		return fmt.Errorf("config dm_targets: %w", err)
 	}
 	if len(dmTargets) > 0 {
-		logger.Info("POST /send may also write to direct messages", "dm_targets", len(dmTargets))
+		logger.Info("serving direct messages of dm_targets (stored, /send, prefix trigger)", "dm_targets", len(dmTargets))
 	}
 	if len(senders) == 0 && cfg.SenderPolicy == config.SenderPolicyAllowlist {
 		logger.Warn("allowed_senders is empty: messages are stored but nobody can call the bot")

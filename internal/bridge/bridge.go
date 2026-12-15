@@ -6,6 +6,7 @@ package bridge
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,8 +51,9 @@ type Bridge struct {
 	Policy  *Policy
 	Store   *store.Store
 	Senders JIDSet
-	// DMTargets lists the private chats (phone JIDs and LIDs) POST /send may write
-	// to besides active groups. Inbound direct messages are still ignored.
+	// DMTargets lists the private chats (phone JIDs and LIDs) the bridge serves
+	// besides active groups: POST /send may write to them, and their messages are
+	// stored and may call the bot with the prefix. Every other DM is ignored.
 	DMTargets JIDSet
 	Prefix    string
 	// NoReplyTrigger stops a reply quoting the bot from calling it; only the prefix
@@ -139,12 +141,14 @@ func (b *Bridge) HandleEvent(evt any) {
 	}
 }
 
-// HandleMessage stores a message from an active group and, when it calls the bot,
-// reacts ⏳ and notifies the webhook in the background. In a group the policy
-// refuses, nothing is stored and a call to the bot gets the refusal reply.
+// HandleMessage stores a message from an active group or a dm_targets chat and,
+// when it calls the bot, reacts ⏳ and notifies the webhook in the background. In a
+// group the policy refuses, nothing is stored and a call to the bot gets the refusal
+// reply. Any other direct message is ignored and not stored.
 func (b *Bridge) HandleMessage(ctx context.Context, evt *events.Message) {
 	info := evt.Info
 	if !info.IsGroup {
+		b.handleDM(ctx, evt)
 		return
 	}
 	content, ok := extract(evt.Message)
@@ -157,19 +161,7 @@ func (b *Bridge) HandleMessage(ctx context.Context, evt *events.Message) {
 		}
 		return
 	}
-	m := store.Message{
-		Chat:       info.Chat.String(),
-		ID:         info.ID,
-		Sender:     info.Sender.ToNonAD().String(),
-		SenderName: info.PushName,
-		Timestamp:  info.Timestamp.UTC(),
-		Text:       content.text,
-		QuotedID:   content.quotedID,
-		Kind:       content.kind,
-	}
-	if err := b.Store.Save(ctx, m); err != nil {
-		b.Log.Error("store message", "chat", m.Chat, "id", m.ID, "err", err)
-	}
+	m := b.save(ctx, normalize(info.Chat), info, content)
 	if b.Media != nil && isMediaKind(content.kind) {
 		b.wg.Add(1)
 		go func() {
@@ -180,16 +172,107 @@ func (b *Bridge) HandleMessage(ctx context.Context, evt *events.Message) {
 	if !b.isTrigger(info, content) {
 		return
 	}
+	b.trigger(ctx, info, m, content)
+}
+
+// handleDM stores a message of a dm_targets chat, in either direction, under the
+// chat's canonical id, and calls the bot only on the prefix: a mention or a reply to
+// the bot does not, and the sender check is the same as in groups. Media is not
+// downloaded; the row keeps the kind and caption. Logs redact the chat and sender.
+func (b *Bridge) handleDM(ctx context.Context, evt *events.Message) {
+	info := evt.Info
+	chat, ok := b.dmChat(ctx, info.Chat, info.SenderAlt, info.RecipientAlt)
+	if !ok {
+		return
+	}
+	content, ok := extract(evt.Message)
+	if !ok {
+		return
+	}
+	m := b.save(ctx, chat, info, content)
+	if !b.isDMTrigger(ctx, info, content) {
+		return
+	}
+	b.trigger(ctx, info, m, content)
+}
+
+// isDMTrigger is isTrigger for a direct message: only the prefix calls the bot. The
+// sender check also accepts the address the LID store records for the sender.
+func (b *Bridge) isDMTrigger(ctx context.Context, info types.MessageInfo, c content) bool {
+	if info.IsFromMe || c.text == "" || c.kind == KindReaction || !HasPrefix(c.text, b.Prefix) {
+		return false
+	}
+	if b.SenderPolicy == SenderModeMembers {
+		return true
+	}
+	return b.Senders.Has(info.Sender, info.SenderAlt, b.WA.AltJID(ctx, normalize(info.Sender)))
+}
+
+// save stores a message under chat, the id its conversation is kept under.
+func (b *Bridge) save(ctx context.Context, chat types.JID, info types.MessageInfo, c content) store.Message {
+	m := store.Message{
+		Chat:       chat.String(),
+		ID:         info.ID,
+		Sender:     info.Sender.ToNonAD().String(),
+		SenderName: info.PushName,
+		Timestamp:  info.Timestamp.UTC(),
+		Text:       c.text,
+		QuotedID:   c.quotedID,
+		Kind:       c.kind,
+	}
+	if err := b.Store.Save(ctx, m); err != nil {
+		b.Log.Error("store message", "chat", redactJID(chat), "id", m.ID, "err", err)
+	}
+	return m
+}
+
+// trigger admits a call to the bot and hands it to the webhook in the background.
+func (b *Bridge) trigger(ctx context.Context, info types.MessageInfo, m store.Message, cnt content) {
 	c := b.identify(ctx, info)
 	if !b.admit(ctx, info, m.Text, &c) {
 		return
 	}
-	b.Log.Info("trigger", "chat", m.Chat, "id", m.ID, "sender", m.Sender, "role", c.role, "quota_used", c.used)
+	sender := m.Sender
+	if !info.IsGroup {
+		sender = redactJID(info.Sender)
+	}
+	b.Log.Info("trigger", "chat", redactJID(info.Chat), "kind", chatKind(info), "id", m.ID,
+		"sender", sender, "role", c.role, "quota_used", c.used)
 	b.wg.Add(1)
 	go func() {
 		defer b.wg.Done()
-		b.handleTrigger(ctx, info, m, content, c)
+		b.handleTrigger(ctx, info, m, cnt, c)
 	}()
+}
+
+// Chat kinds, sent to the webhook as chat_kind.
+const (
+	ChatKindGroup = "group"
+	ChatKindDM    = "dm"
+)
+
+func chatKind(info types.MessageInfo) string {
+	if info.IsGroup {
+		return ChatKindGroup
+	}
+	return ChatKindDM
+}
+
+// notifyLabel names the chat in an ntfy notification: the group's subject, or
+// "DM <push name>" for a direct message.
+func (b *Bridge) notifyLabel(ctx context.Context, info types.MessageInfo) string {
+	if !info.IsGroup {
+		return strings.TrimSpace("DM " + info.PushName)
+	}
+	return b.WA.GroupName(ctx, info.Chat)
+}
+
+// chatName is a group's subject, or for a direct message the sender's push name.
+func (b *Bridge) chatName(ctx context.Context, info types.MessageInfo) string {
+	if !info.IsGroup {
+		return info.PushName
+	}
+	return b.WA.GroupName(ctx, info.Chat)
 }
 
 // isTrigger decides whether a stored message calls the bot. The group was already
@@ -277,11 +360,12 @@ func isMediaKind(kind string) bool {
 
 func (b *Bridge) handleTrigger(ctx context.Context, info types.MessageInfo, m store.Message, cnt content, c caller) {
 	if err := b.WA.React(ctx, info.Chat, info.Sender.ToNonAD(), info.ID, PendingReaction); err != nil {
-		b.Log.Warn("react pending", "chat", m.Chat, "id", m.ID, "err", err)
+		b.Log.Warn("react pending", "chat", redactJID(info.Chat), "id", m.ID, "err", err)
 	}
 	p := TriggerPayload{
 		Chat:       m.Chat,
-		ChatName:   b.WA.GroupName(ctx, info.Chat),
+		ChatKind:   chatKind(info),
+		ChatName:   b.chatName(ctx, info),
 		ID:         m.ID,
 		Sender:     m.Sender,
 		SenderName: m.SenderName,
@@ -291,7 +375,7 @@ func (b *Bridge) handleTrigger(ctx context.Context, info types.MessageInfo, m st
 		Timestamp:  m.Timestamp,
 		Quoted:     b.buildQuoted(ctx, m.Chat, cnt),
 	}
-	b.notifyCall(c, p.ChatName, m.Text)
+	b.notifyCall(c, b.notifyLabel(ctx, info), m.Text)
 	// Webhook.Send logs every failure itself.
 	_ = b.Notifier.Send(ctx, p)
 }

@@ -15,7 +15,10 @@ import (
 
 // TriggerPayload is the JSON body POSTed to the webhook when someone calls the bot.
 type TriggerPayload struct {
-	Chat       string `json:"chat"`
+	Chat string `json:"chat"`
+	// ChatKind is ChatKindGroup or ChatKindDM (a dm_targets chat).
+	ChatKind string `json:"chat_kind"`
+	// ChatName is the group's subject, or for a DM the sender's push name.
 	ChatName   string `json:"chat_name"`
 	ID         string `json:"id"`
 	Sender     string `json:"sender"`
@@ -96,7 +99,7 @@ func (w *Webhook) Send(ctx context.Context, p TriggerPayload) error {
 		}
 		w.Log.Warn("webhook attempt failed", "id", p.ID, "attempt", attempt, "of", w.Attempts, "err", err)
 		if _, ok := err.(permanentError); ok || attempt >= w.Attempts {
-			w.Log.Error("webhook gave up", "id", p.ID, "chat", p.Chat, "err", err)
+			w.Log.Error("webhook gave up", "id", p.ID, "chat", redactChat(p.Chat), "err", err)
 			return err
 		}
 		select {

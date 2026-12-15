@@ -108,7 +108,7 @@ func (b *Bridge) admit(ctx context.Context, info types.MessageInfo, text string,
 	used, ok, err := b.Store.ConsumeQuota(ctx, c.key.String(), month, c.name, b.MonthlyQuota)
 	if err != nil {
 		// Fail closed: every call costs a paid run.
-		b.Log.Error("quota", "sender", c.key.String(), "err", err)
+		b.Log.Error("quota", "sender", redactJID(c.key), "err", err)
 		return false
 	}
 	if ok {
@@ -117,26 +117,26 @@ func (b *Bridge) admit(ctx context.Context, info types.MessageInfo, text string,
 	}
 	first, err := b.Store.MarkQuotaWarned(ctx, c.key.String(), month)
 	if err != nil {
-		b.Log.Error("quota warned", "sender", c.key.String(), "err", err)
+		b.Log.Error("quota warned", "sender", redactJID(c.key), "err", err)
 		return false
 	}
 	if !first {
-		b.Log.Info("quota exhausted, already warned", "chat", info.Chat.String(), "id", info.ID,
-			"sender", c.key.String(), "month", month, "used", used)
+		b.Log.Info("quota exhausted, already warned", "chat", redactJID(info.Chat), "id", info.ID,
+			"sender", redactJID(c.key), "month", month, "used", used)
 		return false
 	}
-	b.Log.Info("quota exhausted, warning", "chat", info.Chat.String(), "id", info.ID,
-		"sender", c.key.String(), "month", month, "used", used)
+	b.Log.Info("quota exhausted, warning", "chat", redactJID(info.Chat), "id", info.ID,
+		"sender", redactJID(c.key), "month", month, "used", used)
 	quote := quoteOf(info, text)
 	b.wg.Add(1)
 	go func() {
 		defer b.wg.Done()
 		if b.QuotaText != "" {
 			if _, err := b.WA.SendText(ctx, info.Chat, b.QuotaText, quote); err != nil {
-				b.Log.Warn("send quota reply", "chat", quote.Chat, "err", err)
+				b.Log.Warn("send quota reply", "chat", redactJID(info.Chat), "err", err)
 			}
 		}
-		group := b.WA.GroupName(ctx, info.Chat)
+		group := b.notifyLabel(ctx, info)
 		b.notify(fmt.Sprintf("Zapfast: %s passou do limite", c.name),
 			fmt.Sprintf("%s · %d/%d no mês · %s", group, used, b.MonthlyQuota, clip(text, ntfyTextLimit)))
 	}()
