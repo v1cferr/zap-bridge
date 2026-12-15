@@ -139,8 +139,10 @@ where the owner is a member but not an admin. In such a group:
   group, so a call by the owner has the whole group as context;
 - only the owner may call the bot (prefix or mention, or a reply to the bot unless
   `reply_trigger = false`), matched by phone JID or LID like `sender_role = "owner"`. Anyone
-  else who calls it, `allowed_senders` included, gets the `refusal_text` treatment above:
-  once per group per hour, quoted, no reaction, no webhook, no quota used. Their messages are
+  else who calls it, `allowed_senders` included, gets the refusal treatment above (once per
+  group per hour, quoted, no reaction, no webhook, no quota used), but with
+  `owner_only_refusal_text` (default "Aqui só o Victor pode me chamar."), since the bot does
+  work there, for the owner. Set it to `""` to send `refusal_text` instead. Their messages are
   still stored as context;
 - `POST /send` may write there, to answer the owner;
 - its history is private to the owner, like a DM: `GET /messages` and `GET /media` without
@@ -307,31 +309,32 @@ chmod 600 ~/.config/zap-bridge/config.toml
 $EDITOR ~/.config/zap-bridge/config.toml
 ```
 
-| Key                   | Default                     | Meaning                                                       |
-| --------------------- | --------------------------- | ------------------------------------------------------------- |
-| `group_policy`        | `allowlist`                 | `allowlist` or `owner_admin` (see above).                     |
-| `owner`               | (required for owner_admin)  | The owner's phone JID and LID (`owner_admin`, `members`).     |
-| `allowed_groups`      | (required for allowlist)    | Group JIDs (`…@g.us`) always served.                          |
-| `allowed_senders`     | empty (nobody can trigger)  | Phone JIDs (`…@s.whatsapp.net`) and/or LIDs (`…@lid`).        |
-| `dm_targets`          | empty (no DMs)              | Private chats served: stored, `/zap` and `POST /send`.        |
-| `owner_member_groups` | `false`                     | Serve owner-member groups for the owner alone (owner_admin).  |
-| `refusal_text`        | "Só funciono em grupos…"    | Reply to a call in a group that is not active (owner_admin).  |
-| `sender_policy`       | `allowlist`                 | `allowlist` or `members` (see above).                         |
-| `monthly_quota`       | `10`                        | Calls per member per month, under `members`.                  |
-| `quota_text`          | "Você já usou suas 10…"     | Reply, once a month, to a member over the quota.              |
-| `ntfy_topic_file`     | empty (no notices)          | File holding the ntfy topic, e.g. `/run/secrets/ntfy_topic`.  |
-| `ntfy_server`         | `https://ntfy.sh`           | ntfy server for the notices.                                  |
-| `prefix`              | `/zap`                      | Command prefix.                                               |
-| `reply_trigger`       | `true`                      | A reply quoting the bot calls it. `false`: prefix or mention. |
-| `webhook_url`         | (required)                  | Orca bot webhook. Secret. `ZAP_BRIDGE_WEBHOOK_URL` wins.      |
-| `listen`              | `127.0.0.1:8787`            | HTTP API address. Loopback only.                              |
-| `state_dir`           | `~/.local/state/zap-bridge` | Session and message databases (`$XDG_STATE_HOME` honored).    |
-| `media_max_mb`        | `64`                        | Largest media file downloaded, in MB.                         |
-| `download_stickers`   | `false`                     | Also download stickers.                                       |
-| `whisper_model`       | empty (no transcripts)      | whisper.cpp ggml model path. `ZAP_BRIDGE_WHISPER_MODEL` wins. |
-| `transcribe_language` | `pt`                        | whisper language code (`pt`, `en`, …, or `auto`).             |
-| `video_frames`        | `4`                         | Evenly spaced frames extracted from each video (1-32).        |
-| `import_root`         | empty (imports disabled)    | Only directory `POST /media/import` may copy files from.      |
+| Key                       | Default                     | Meaning                                                                   |
+| ------------------------- | --------------------------- | ------------------------------------------------------------------------- |
+| `group_policy`            | `allowlist`                 | `allowlist` or `owner_admin` (see above).                                 |
+| `owner`                   | (required for owner_admin)  | The owner's phone JID and LID (`owner_admin`, `members`).                 |
+| `allowed_groups`          | (required for allowlist)    | Group JIDs (`…@g.us`) always served.                                      |
+| `allowed_senders`         | empty (nobody can trigger)  | Phone JIDs (`…@s.whatsapp.net`) and/or LIDs (`…@lid`).                    |
+| `dm_targets`              | empty (no DMs)              | Private chats served: stored, `/zap` and `POST /send`.                    |
+| `owner_member_groups`     | `false`                     | Serve owner-member groups for the owner alone (owner_admin).              |
+| `refusal_text`            | "Só funciono em grupos…"    | Reply to a call in a group that is not active (owner_admin).              |
+| `owner_only_refusal_text` | "Aqui só o Victor pode…"    | Reply to a non-owner call in an owner-member group. `""`: `refusal_text`. |
+| `sender_policy`           | `allowlist`                 | `allowlist` or `members` (see above).                                     |
+| `monthly_quota`           | `10`                        | Calls per member per month, under `members`.                              |
+| `quota_text`              | "Você já usou suas 10…"     | Reply, once a month, to a member over the quota.                          |
+| `ntfy_topic_file`         | empty (no notices)          | File holding the ntfy topic, e.g. `/run/secrets/ntfy_topic`.              |
+| `ntfy_server`             | `https://ntfy.sh`           | ntfy server for the notices.                                              |
+| `prefix`                  | `/zap`                      | Command prefix.                                                           |
+| `reply_trigger`           | `true`                      | A reply quoting the bot calls it. `false`: prefix or mention.             |
+| `webhook_url`             | (required)                  | Orca bot webhook. Secret. `ZAP_BRIDGE_WEBHOOK_URL` wins.                  |
+| `listen`                  | `127.0.0.1:8787`            | HTTP API address. Loopback only.                                          |
+| `state_dir`               | `~/.local/state/zap-bridge` | Session and message databases (`$XDG_STATE_HOME` honored).                |
+| `media_max_mb`            | `64`                        | Largest media file downloaded, in MB.                                     |
+| `download_stickers`       | `false`                     | Also download stickers.                                                   |
+| `whisper_model`           | empty (no transcripts)      | whisper.cpp ggml model path. `ZAP_BRIDGE_WHISPER_MODEL` wins.             |
+| `transcribe_language`     | `pt`                        | whisper language code (`pt`, `en`, …, or `auto`).                         |
+| `video_frames`            | `4`                         | Evenly spaced frames extracted from each video (1-32).                    |
+| `import_root`             | empty (imports disabled)    | Only directory `POST /media/import` may copy files from.                  |
 
 The config path defaults to `$XDG_CONFIG_HOME/zap-bridge/config.toml`
 (`~/.config/zap-bridge/config.toml`); override it with `-config <path>` on any command.
