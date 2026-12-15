@@ -251,8 +251,11 @@ func runGroups(ctx context.Context, opts options) error {
 	for _, g := range groups {
 		status := policy.Classify(g.JID, g.Participants, owner)
 		mark := "no"
-		if status.Active() {
+		switch {
+		case status.Active():
 			mark = "ACTIVE"
+		case status.OwnerOnly():
+			mark = "OWNER ONLY"
 		}
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%s: %s\n", g.JID, g.Name, len(g.Participants), mark, status)
 	}
@@ -330,6 +333,9 @@ func runBridge(ctx context.Context, opts options) error {
 	policy.WA = cli
 	if policy.Mode == bridge.ModeOwnerAdmin {
 		logger.Warn("group_policy owner_admin: every group where the owner is an admin is stored and served")
+		if policy.OwnerMemberGroups {
+			logger.Warn("owner_member_groups: every group where the owner is a member is stored; only the owner may call the bot there")
+		}
 	}
 
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -338,7 +344,7 @@ func runBridge(ctx context.Context, opts options) error {
 	b := &bridge.Bridge{
 		WA: cli, Policy: policy, Store: st, Senders: senders, DMTargets: dmTargets, Prefix: cfg.Prefix,
 		Notifier: bridge.NewWebhook(cfg.WebhookURL, logger), Log: logger,
-		RefusalText: cfg.RefusalText, NoReplyTrigger: !cfg.ReplyTriggerEnabled(),
+		RefusalText: cfg.RefusalText, OwnerOnlyRefusalText: cfg.OwnerOnlyRefusal(), NoReplyTrigger: !cfg.ReplyTriggerEnabled(),
 		SenderPolicy: cfg.SenderPolicy, MonthlyQuota: cfg.MonthlyQuota, QuotaText: cfg.QuotaText,
 		Media: &bridge.Media{
 			Store: st, DL: cli, Dir: filepath.Join(cfg.StateDir, "media"),
@@ -437,5 +443,7 @@ func newPolicy(cfg *config.Config, logger *slog.Logger) (*bridge.Policy, error) 
 	if err != nil {
 		return nil, fmt.Errorf("config owner: %w", err)
 	}
-	return &bridge.Policy{Mode: cfg.GroupPolicy, Allow: allow, Owner: owner, Log: logger}, nil
+	return &bridge.Policy{
+		Mode: cfg.GroupPolicy, Allow: allow, Owner: owner, OwnerMemberGroups: cfg.OwnerMemberGroups, Log: logger,
+	}, nil
 }

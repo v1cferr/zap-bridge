@@ -63,10 +63,7 @@ type caller struct {
 // identify works out the role and quota key of a message's sender.
 func (b *Bridge) identify(ctx context.Context, info types.MessageInfo) caller {
 	sender := normalize(info.Sender)
-	jids := []types.JID{sender, normalize(info.SenderAlt)}
-	if alt := b.WA.AltJID(ctx, sender); !alt.IsEmpty() {
-		jids = append(jids, normalize(alt))
-	}
+	jids := b.senderJIDs(ctx, info)
 	c := caller{role: RoleMember, key: sender, name: strings.TrimSpace(info.PushName)}
 	for _, jid := range jids {
 		if jid.Server == types.DefaultUserServer {
@@ -84,6 +81,17 @@ func (b *Bridge) identify(ctx context.Context, info types.MessageInfo) caller {
 		c.name = c.key.User
 	}
 	return c
+}
+
+// senderJIDs returns every address known for a message's sender: the sender, the
+// alternate address WhatsApp sent with it, and what the LID store records for it.
+func (b *Bridge) senderJIDs(ctx context.Context, info types.MessageInfo) []types.JID {
+	sender := normalize(info.Sender)
+	jids := []types.JID{sender, normalize(info.SenderAlt)}
+	if alt := b.WA.AltJID(ctx, sender); !alt.IsEmpty() {
+		jids = append(jids, normalize(alt))
+	}
+	return jids
 }
 
 // CanonicalSender returns the quota key of a JID: the phone JID when the LID store

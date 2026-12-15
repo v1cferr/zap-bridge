@@ -176,6 +176,22 @@ ntfy_server = "https://ntfy.example/"
 	}
 }
 
+func TestOwnerOnlyRefusal(t *testing.T) {
+	for body, want := range map[string]string{
+		"": DefaultOwnerOnlyRefusalText,
+		`owner_only_refusal_text = "só o dono"` + "\n": "só o dono",
+		`owner_only_refusal_text = ""` + "\n":          "nope",
+	} {
+		cfg, err := Load(writeConfig(t, `refusal_text = "nope"`+"\n"+body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.OwnerOnlyRefusal(); got != want {
+			t.Errorf("%q: got %q, want %q", body, got, want)
+		}
+	}
+}
+
 func TestReplyTrigger(t *testing.T) {
 	for body, want := range map[string]bool{
 		"":                        true,

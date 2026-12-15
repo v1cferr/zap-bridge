@@ -30,7 +30,8 @@ const (
 // GroupStatus says whether the bridge serves a chat, and why.
 type GroupStatus int
 
-// Group statuses. Only StatusOwnerAdmin and StatusAllowlist are active.
+// Group statuses. Only StatusOwnerAdmin and StatusAllowlist are active;
+// StatusOwnerMember is served for the owner alone.
 const (
 	StatusUnknown       GroupStatus = iota // the group lookup failed
 	StatusOwnerAdmin                       // an owner is an admin or super admin
@@ -39,10 +40,42 @@ const (
 	StatusOwnerNotAdmin                    // an owner is a member, but not an admin
 	StatusOwnerAbsent                      // no owner is a member
 	StatusBotNotInGroup                    // the bot is not a member
+	StatusOwnerMember                      // an owner is a member, not an admin, and owner_member_groups is on
 )
 
-// Active reports whether the bridge stores, triggers and sends in the chat.
+// Group access tiers, sent to the webhook as group_access.
+const (
+	AccessAllowlist   = "allowlist"
+	AccessOwnerAdmin  = "owner_admin"
+	AccessOwnerMember = "owner_member"
+)
+
+// Active reports whether the bridge stores, triggers and sends in the chat, and
+// lists its rows without chat=.
 func (s GroupStatus) Active() bool { return s == StatusOwnerAdmin || s == StatusAllowlist }
+
+// OwnerOnly reports whether the chat is an owner-member group: stored and served
+// like an active group, but only the owner may call the bot, and its rows are read
+// only through chat=, like a DM.
+func (s GroupStatus) OwnerOnly() bool { return s == StatusOwnerMember }
+
+// Served reports whether the bridge stores the chat, POST /send may write to it and
+// a request naming it with chat= may read it: an active or an owner-member group.
+func (s GroupStatus) Served() bool { return s.Active() || s.OwnerOnly() }
+
+// Access is the tier sent to the webhook as group_access, or "" for a chat that is
+// not served.
+func (s GroupStatus) Access() string {
+	switch s {
+	case StatusAllowlist:
+		return AccessAllowlist
+	case StatusOwnerAdmin:
+		return AccessOwnerAdmin
+	case StatusOwnerMember:
+		return AccessOwnerMember
+	}
+	return ""
+}
 
 // Refusable reports whether a call to the bot in the chat gets the refusal reply.
 // Only groups the bridge positively knows it must not serve qualify; a failed
@@ -59,6 +92,8 @@ func (s GroupStatus) String() string {
 		return "not in allowed_groups"
 	case StatusOwnerNotAdmin:
 		return "owner not admin"
+	case StatusOwnerMember:
+		return "owner member"
 	case StatusOwnerAbsent:
 		return "owner not in group"
 	case StatusBotNotInGroup:
@@ -85,6 +120,9 @@ type Policy struct {
 	Allow JIDSet
 	// Owner holds the owner's phone JID and LID (ModeOwnerAdmin).
 	Owner JIDSet
+	// OwnerMemberGroups serves, in ModeOwnerAdmin, the groups where an owner is a
+	// member but not an admin as StatusOwnerMember instead of refusing them.
+	OwnerMemberGroups bool
 	// WA looks groups up. It is unused in ModeAllowlist.
 	WA  GroupSource
 	Log *slog.Logger
@@ -153,7 +191,7 @@ func (p *Policy) lookup(ctx context.Context, chat types.JID) GroupStatus {
 	}
 	status := p.Classify(chat, members, p.ExpandOwner(ctx, p.WA))
 	if p.Log != nil {
-		p.Log.Info("group status", "chat", chat.String(), "status", status.String(), "active", status.Active())
+		p.Log.Info("group status", "chat", chat.String(), "status", status.String(), "active", status.Active(), "served", status.Served())
 	}
 	return status
 }
@@ -189,6 +227,9 @@ func (p *Policy) Classify(chat types.JID, members []types.GroupParticipant, owne
 			return StatusOwnerAdmin
 		}
 		status = StatusOwnerNotAdmin
+		if p.OwnerMemberGroups {
+			status = StatusOwnerMember
+		}
 	}
 	return status
 }

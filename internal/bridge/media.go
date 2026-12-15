@@ -48,7 +48,7 @@ type MediaDownloader interface {
 	DownloadMedia(ctx context.Context, ref MediaRef, msg *waE2E.Message) ([]byte, error)
 }
 
-// Media downloads media items of active groups into Dir and records them in the store.
+// Media downloads media items of served groups into Dir and records them in the store.
 // Downloads are serialized and spaced by Interval.
 type Media struct {
 	Store *store.Store

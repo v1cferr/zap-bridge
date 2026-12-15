@@ -18,6 +18,9 @@ type TriggerPayload struct {
 	Chat string `json:"chat"`
 	// ChatKind is ChatKindGroup or ChatKindDM (a dm_targets chat).
 	ChatKind string `json:"chat_kind"`
+	// GroupAccess is the group's tier: AccessOwnerAdmin, AccessOwnerMember (only
+	// the owner may call there) or AccessAllowlist. Absent for a DM.
+	GroupAccess string `json:"group_access,omitempty"`
 	// ChatName is the group's subject, or for a DM the sender's push name.
 	ChatName   string `json:"chat_name"`
 	ID         string `json:"id"`
