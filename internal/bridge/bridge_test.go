@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -82,7 +83,7 @@ func (f *fakeWA) SendText(_ context.Context, chat types.JID, text string, quote 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sent = append(f.sent, sent{chat, text, quote})
-	return "SENT1", nil
+	return types.MessageID(fmt.Sprintf("SENT%d", len(f.sent))), nil
 }
 
 func (f *fakeWA) React(_ context.Context, chat, sender types.JID, id types.MessageID, emoji string) error {
@@ -235,7 +236,7 @@ func TestTriggers(t *testing.T) {
 				t.Fatalf("want one pending reaction on X, got %+v", wa.reactions)
 			}
 			p := nt.sent[0]
-			if p.Chat != allowedGroup.String() || p.ChatName != "Family" || p.ID != "X" ||
+			if p.Chat != allowedGroup.String() || p.ChatKind != ChatKindGroup || p.ChatName != "Family" || p.ID != "X" ||
 				p.Text == "" || p.SenderName != "Alice" || p.Timestamp.IsZero() {
 				t.Fatalf("unexpected payload %+v", p)
 			}
@@ -387,8 +388,8 @@ func TestSendDMTargets(t *testing.T) {
 			t.Fatalf("%s: want 403, got %d", chat, code)
 		}
 	}
-	if code := send(alicePhone.String(), `,"quote_id":"Q1"`); code != http.StatusBadRequest {
-		t.Fatalf("quote_id in a DM: want 400, got %d", code)
+	if code := send(alicePhone.String(), `,"quote_id":"Q1"`); code != http.StatusNotFound {
+		t.Fatalf("unknown quote_id in a DM: want 404, got %d", code)
 	}
 
 	want := []types.JID{alicePhone, alicePhone, aliceLID}
@@ -400,8 +401,9 @@ func TestSendDMTargets(t *testing.T) {
 			t.Fatalf("send %d: unexpected %+v", i, s)
 		}
 	}
-	if stored(t, b, alicePhone)+stored(t, b, aliceLID) != 0 {
-		t.Fatal("direct messages must not be stored")
+	// Every send is stored under the one canonical chat, the phone JID.
+	if n, lid := stored(t, b, alicePhone), stored(t, b, aliceLID); n != 3 || lid != 0 {
+		t.Fatalf("want the 3 sends stored under the phone JID, got %d (and %d under the LID)", n, lid)
 	}
 	out := logs.String()
 	if strings.Contains(out, "secret reminder") || strings.Contains(out, alicePhone.User) || strings.Contains(out, bobPhone.User) {

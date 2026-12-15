@@ -12,7 +12,9 @@ groups and:
 3. exposes a localhost-only HTTP API the Orca bot uses to read recent messages and to send its
    answer, which also clears the ⏳;
 4. downloads the media (images, documents, videos, audio) of the active groups, transcribes
-   audio and extracts video frames, so the bot can answer from them too (see [Media](#media)).
+   audio and extracts video frames, so the bot can answer from them too (see [Media](#media));
+5. optionally serves the owner's private chat with the bot, listed in `dm_targets`, the same
+   way: stored as context, called with the prefix (see [Direct messages](#direct-messages)).
 
 ```text
 WhatsApp group ──► zap-bridge ──(webhook POST)──► Orca bot
@@ -25,8 +27,9 @@ WhatsApp group ──► zap-bridge ──(webhook POST)──► Orca bot
 A message calls the bot only if all three checks pass, **in this order**:
 
 1. **Active group**: the group is served under the `group_policy` (see
-   [Which groups are active](#which-groups-are-active)). Anything else (other groups, direct
-   messages) is not stored.
+   [Which groups are active](#which-groups-are-active)), or a private chat listed in
+   `dm_targets` (see [Direct messages](#direct-messages)). Anything else (other groups, other
+   direct messages) is not stored.
 2. **Allowed sender**: the author is in `allowed_senders`, by phone JID or LID. Messages from
    other members are stored (as context) but never trigger. Under
    `sender_policy = "members"` this step lets every member through (see
@@ -42,6 +45,26 @@ A message calls the bot only if all three checks pass, **in this order**:
 
 A mention or a reply only satisfies step 3. It never lets a sender who is not on the list
 through. The bot's own messages never trigger.
+
+### Direct messages
+
+A private chat with the bot is served only when its JID (phone JID or LID) is in
+`dm_targets`; every other direct message is ignored and not stored, exactly as before. In a
+listed chat:
+
+- **Everything is stored**, in both directions: what the person writes, what the bot's
+  account sends from another device, and the bot's own `POST /send` messages (reminders
+  included). `GET /messages?chat=<dm jid>` then returns the conversation as context.
+- **One chat per person.** Messages are stored under the phone JID whenever it is known (as
+  the chat, as the alternate address WhatsApp sends with the message, or through the local
+  LID store), so the LID and phone forms never split the history. A LID whose phone JID is
+  not known yet is stored under the LID.
+- **Only the prefix calls the bot.** A mention of the bot or a reply to it does not; a message
+  without the prefix is stored but never triggers. Steps 2 and 3 above apply otherwise: the
+  sender must pass the same sender check, and `sender_role`, quota and ntfy notices follow
+  the same rules (the owner has no quota and no notice).
+- **Text only.** Media in a DM is not downloaded or processed; the row keeps its `kind` and
+  caption (a document's file name).
 
 ## Members and the monthly quota
 
@@ -110,14 +133,19 @@ be used to make the bot spam a group. A group whose lookup failed gets no refusa
   `allowed_senders` can trigger. `POST /send` refuses (403) any chat that is neither an active
   group nor listed in `dm_targets`, before looking at the rest of the request, so a confused
   or compromised caller cannot make the bot write anywhere else.
-- **Direct messages: explicit, outbound only.** `dm_targets` (empty by default) lists the
-  private chats `POST /send` may write to, for example reminders to the owner. Nothing is
-  implicit: `owner` does not make the owner a target, and a target is matched only as listed
-  or through the other address (phone JID or LID) the local LID store records for that same
-  entry. Inbound direct messages are still never stored and never call the bot. Proactive
-  messages to private chats carry more ban risk than replies in groups, so keep the list to
-  the owner and the volume low. Each DM send is logged at INFO with the target cut to its
-  last 4 digits, never the text; DMs are not stored and cannot use `quote_id`.
+- **Direct messages: only `dm_targets`.** `dm_targets` (empty by default) lists the private
+  chats the bridge serves: `POST /send` may write to them, and their messages are stored and
+  may call the bot with the prefix. Every other direct message is ignored and never stored.
+  Nothing is implicit: `owner` does not make the owner a target, and a target is matched only
+  as listed or through the other address (phone JID or LID) the message or the local LID
+  store gives for that same entry. Proactive messages to private chats carry more ban risk
+  than replies in groups, so keep the list to the owner and the volume low. Logs cut a DM
+  chat or sender to its last 4 digits and never hold the text.
+- **DM history is private to the owner.** A DM is context only for calls made in that DM.
+  `GET /messages` and `GET /media` without `chat=` never return DM rows; DM content is
+  returned only when `chat=` names that DM, and only while it is in `dm_targets`. A group
+  trigger never carries DM content: a quoted message is looked up in the group's own chat
+  only, and `POST /send` to a group cannot quote a DM message.
 - **`owner_admin` trade-off.** With `group_policy = "owner_admin"` the set of served groups is
   no longer written down: the bridge stores every message of every group where the owner is an
   admin and the bot is a member, and the Orca bot can read them through `GET /messages`. Anyone
@@ -244,7 +272,7 @@ $EDITOR ~/.config/zap-bridge/config.toml
 | `owner`               | (required for owner_admin)  | The owner's phone JID and LID (`owner_admin`, `members`).     |
 | `allowed_groups`      | (required for allowlist)    | Group JIDs (`…@g.us`) always served.                          |
 | `allowed_senders`     | empty (nobody can trigger)  | Phone JIDs (`…@s.whatsapp.net`) and/or LIDs (`…@lid`).        |
-| `dm_targets`          | empty (no DMs)              | Phone JIDs and/or LIDs `POST /send` may also write to.        |
+| `dm_targets`          | empty (no DMs)              | Private chats served: stored, `/zap` and `POST /send`.        |
 | `refusal_text`        | "Só funciono em grupos…"    | Reply to a call in a group that is not active (owner_admin).  |
 | `sender_policy`       | `allowlist`                 | `allowlist` or `members` (see above).                         |
 | `monthly_quota`       | `10`                        | Calls per member per month, under `members`.                  |
@@ -422,6 +450,7 @@ On every trigger zap-bridge sends `POST <webhook_url>` with `Content-Type: appli
 ```json
 {
   "chat": "120363000000000000@g.us",
+  "chat_kind": "group",
   "chat_name": "Family",
   "id": "3EB0C767D26A1D8E6E2B",
   "sender": "5511999999999@s.whatsapp.net",
@@ -448,6 +477,10 @@ On every trigger zap-bridge sends `POST <webhook_url>` with `Content-Type: appli
 }
 ```
 
+- `chat_kind` is `group`, or `dm` for a private chat in `dm_targets`. For a DM, `chat` is the
+  chat's canonical id (the phone JID when known, see [Direct messages](#direct-messages)),
+  `chat_name` is the sender's WhatsApp name, and the answer goes to `POST /send` with that
+  same `chat`.
 - `text` is the full message text, prefix included (for an image or video it is the caption).
 - `sender` may be a LID (`…@lid`) in groups that use LID addressing.
 - `sender_name` is the sender's WhatsApp name (push name).
@@ -488,21 +521,25 @@ quoted message. Returns `200 {"id": "<new message id>", "timestamp": "..."}`.
 { "chat": "5511999999999@s.whatsapp.net", "text": "Reminder: dentist at 3 pm." }
 ```
 
-A direct message is sent without quoting, is not stored, and is logged without its text.
+A direct message is stored under the chat's canonical id like any other DM message, so it
+shows up in the DM history; it may quote a stored message of that DM (`quote_id`, usually the
+trigger's `id`), which also clears the ⏳. Each DM send is logged with the target cut to its
+last 4 digits, never the text.
 
-| Status | When                                                                       |
-| ------ | -------------------------------------------------------------------------- |
-| 400    | Bad JSON, unknown field, missing `chat`, empty `text`, `quote_id` in a DM. |
-| 403    | `chat` is neither an active group nor in `dm_targets`. Nothing is sent.    |
-| 404    | `quote_id` is not a stored message of that chat.                           |
-| 502    | WhatsApp refused or failed to send.                                        |
+| Status | When                                                                    |
+| ------ | ----------------------------------------------------------------------- |
+| 400    | Bad JSON, unknown field, missing `chat`, empty `text`.                  |
+| 403    | `chat` is neither an active group nor in `dm_targets`. Nothing is sent. |
+| 404    | `quote_id` is not a stored message of that chat.                        |
+| 502    | WhatsApp refused or failed to send.                                     |
 
 ### `GET /messages?chat=&since=&limit=`
 
 Read-only context. Returns `{"messages": [...]}`, oldest first: the latest `limit` messages
 newer than `since`.
 
-- `chat`: a group JID; must be active (403 otherwise). Omit for all active groups.
+- `chat`: a group JID that is active, or a private chat in `dm_targets` by either its phone
+  JID or its LID (403 otherwise). Omit for all active groups; DMs are never included then.
 - `since`: RFC 3339 time or unix seconds. Optional.
 - `limit`: default 50, max 500.
 
@@ -620,7 +657,7 @@ symlinks. Imports are disabled while `import_root` is empty (the default).
 ### `GET /media?chat=&since=&status=&undescribed=&limit=`
 
 Returns `{"media": [...]}`, oldest first: the latest `limit` items newer than `since` (by
-message time), in active groups only.
+message time), in active groups only. DM media is not downloaded, so there are no DM items.
 
 - `chat`: a group JID; must be active (403 otherwise). Omit for all active groups.
 - `since`: RFC 3339 time or unix seconds.

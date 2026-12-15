@@ -66,29 +66,27 @@ func (b *Bridge) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The chat check comes first: nothing else about the request matters if the
-	// chat is not one the bridge is allowed to speak in.
-	dm := false
-	if status := b.Policy.Status(r.Context(), chat); !status.Active() {
-		if !b.dmAllowed(r.Context(), chat) {
+	// chat is not one the bridge is allowed to speak in. A dm_targets chat is
+	// stored under its canonical id (key) but sent to as given.
+	ctx := r.Context()
+	key, dm := normalize(chat), false
+	if status := b.Policy.Status(ctx, chat); !status.Active() {
+		canon, ok := b.dmChat(ctx, chat)
+		if !ok {
 			b.Log.Warn("send refused: chat not active", "chat", redactJID(chat), "status", status.String())
 			writeError(w, http.StatusForbidden, "chat is not an active group or a dm_targets entry ("+status.String()+")")
 			return
 		}
-		dm, chat = true, chat.ToNonAD()
+		key, dm, chat = canon, true, chat.ToNonAD()
 	}
 	if strings.TrimSpace(req.Text) == "" {
 		writeError(w, http.StatusBadRequest, "text is empty")
 		return
 	}
-	if dm {
-		b.sendDM(w, r, chat, req)
-		return
-	}
 
-	ctx := r.Context()
 	var quote *store.Message
 	if req.QuoteID != "" {
-		q, err := b.Store.Get(ctx, chat.String(), req.QuoteID)
+		q, err := b.Store.Get(ctx, key.String(), req.QuoteID)
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "quote_id is not a stored message of this chat")
 			return
@@ -101,16 +99,20 @@ func (b *Bridge) handleSend(w http.ResponseWriter, r *http.Request) {
 
 	id, err := b.WA.SendText(ctx, chat, req.Text, quote)
 	if err != nil {
-		b.Log.Error("send", "chat", chat.String(), "err", err)
+		b.Log.Error("send", "chat", redactJID(chat), "err", err)
 		writeError(w, http.StatusBadGateway, "whatsapp send failed: "+err.Error())
 		return
 	}
+	if dm {
+		// Every DM send is logged, by the target's last digits only, never the text.
+		b.Log.Info("sent dm", "target", redactJID(chat), "id", id)
+	}
 	now := time.Now().UTC()
 	if err := b.Store.Save(ctx, store.Message{
-		Chat: chat.String(), ID: id, Sender: ownSender(b.WA.OwnJIDs()), SenderName: "zap-bridge",
+		Chat: key.String(), ID: id, Sender: ownSender(b.WA.OwnJIDs()), SenderName: "zap-bridge",
 		Timestamp: now, Text: req.Text, QuotedID: req.QuoteID, Kind: KindText,
 	}); err != nil {
-		b.Log.Error("store sent message", "chat", chat.String(), "id", id, "err", err)
+		b.Log.Error("store sent message", "chat", redactJID(key), "id", id, "err", err)
 	}
 
 	if quote != nil {
@@ -119,45 +121,45 @@ func (b *Bridge) handleSend(w http.ResponseWriter, r *http.Request) {
 			err = b.WA.React(ctx, chat, sender, quote.ID, "")
 		}
 		if err != nil {
-			b.Log.Warn("clear pending reaction", "chat", chat.String(), "id", quote.ID, "err", err)
+			b.Log.Warn("clear pending reaction", "chat", redactJID(chat), "id", quote.ID, "err", err)
 		}
 	}
 	writeJSON(w, http.StatusOK, SendResponse{ID: id, Timestamp: now})
 }
 
-// dmAllowed reports whether chat is a private chat listed in DMTargets, either as
-// given or through its other address (the LID of a phone JID, or the phone JID of a
-// LID) recorded in the local LID store. Groups and other servers never match.
-func (b *Bridge) dmAllowed(ctx context.Context, chat types.JID) bool {
-	if len(b.DMTargets) == 0 || (chat.Server != types.DefaultUserServer && chat.Server != types.HiddenUserServer) {
-		return false
+// dmChat reports whether chat is a private chat listed in DMTargets and returns the
+// one id its messages are stored under: the phone JID when chat, one of hints (the
+// alternate addresses WhatsApp sends with a message) or the LID store knows it, else
+// the LID. Matching uses the same addresses, so a target listed by either form
+// matches the other once it is known.
+func (b *Bridge) dmChat(ctx context.Context, chat types.JID, hints ...types.JID) (types.JID, bool) {
+	if len(b.DMTargets) == 0 || !isUserJID(chat) {
+		return types.JID{}, false
 	}
-	if b.DMTargets.Has(chat) {
-		return true
+	chat = normalize(chat)
+	jids := []types.JID{chat}
+	for _, h := range hints {
+		if isUserJID(h) {
+			jids = append(jids, normalize(h))
+		}
 	}
-	alt := b.WA.AltJID(ctx, chat.ToNonAD())
-	if alt.Server != types.DefaultUserServer && alt.Server != types.HiddenUserServer {
-		return false
+	if alt := b.WA.AltJID(ctx, chat); isUserJID(alt) {
+		jids = append(jids, normalize(alt))
 	}
-	return b.DMTargets.Has(alt)
+	if !b.DMTargets.Has(jids...) {
+		return types.JID{}, false
+	}
+	for _, jid := range jids {
+		if jid.Server == types.DefaultUserServer {
+			return jid, true
+		}
+	}
+	return chat, true
 }
 
-// sendDM sends text to a dm_targets chat. Direct messages are not stored (inbound
-// ones never are, so there is nothing to quote and no reaction to clear), and the
-// log names the target only by its last digits, never the text.
-func (b *Bridge) sendDM(w http.ResponseWriter, r *http.Request, chat types.JID, req SendRequest) {
-	if req.QuoteID != "" {
-		writeError(w, http.StatusBadRequest, "quote_id is not supported for direct messages")
-		return
-	}
-	id, err := b.WA.SendText(r.Context(), chat, req.Text, nil)
-	if err != nil {
-		b.Log.Error("send dm", "target", redactJID(chat), "err", err)
-		writeError(w, http.StatusBadGateway, "whatsapp send failed: "+err.Error())
-		return
-	}
-	b.Log.Info("sent dm", "target", redactJID(chat), "id", id)
-	writeJSON(w, http.StatusOK, SendResponse{ID: id, Timestamp: time.Now().UTC()})
+// isUserJID reports whether jid is a person's chat: a phone JID or a LID.
+func isUserJID(jid types.JID) bool {
+	return jid.Server == types.DefaultUserServer || jid.Server == types.HiddenUserServer
 }
 
 // redactJID keeps group JIDs whole and shortens a user JID to its last 4 digits, so
@@ -173,6 +175,15 @@ func redactJID(jid types.JID) string {
 	return user + "@" + jid.Server
 }
 
+// redactChat is redactJID for a stored chat string.
+func redactChat(chat string) string {
+	jid, err := types.ParseJID(chat)
+	if err != nil {
+		return "?"
+	}
+	return redactJID(jid)
+}
+
 func (b *Bridge) handleMessages(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	query := store.ListQuery{Chat: strings.TrimSpace(q.Get("chat")), Limit: DefaultListLimit}
@@ -182,11 +193,12 @@ func (b *Bridge) handleMessages(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "chat must be a JID")
 			return
 		}
-		if status := b.Policy.Status(r.Context(), chat); !status.Active() {
-			writeError(w, http.StatusForbidden, "chat is not an active group ("+status.String()+")")
+		key, ok := b.readableChat(r.Context(), chat)
+		if !ok {
+			writeError(w, http.StatusForbidden, "chat is not an active group or a dm_targets entry")
 			return
 		}
-		query.Chat = chat.String()
+		query.Chat = key.String()
 	}
 	if s := q.Get("since"); s != "" {
 		since, err := parseSince(s)
@@ -209,10 +221,16 @@ func (b *Bridge) handleMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// A group that is no longer active keeps its old rows; do not serve them.
+	// A group that is no longer active keeps its old rows; do not serve them. Without
+	// chat=, only active groups are listed: a DM is private to the owner and is served
+	// only when chat= names it.
 	allowed := msgs[:0]
 	for _, m := range msgs {
-		if jid, err := types.ParseJID(m.Chat); err == nil && b.Policy.Status(r.Context(), jid).Active() {
+		jid, err := types.ParseJID(m.Chat)
+		if err != nil {
+			continue
+		}
+		if query.Chat != "" && m.Chat == query.Chat || b.Policy.Status(r.Context(), jid).Active() {
 			allowed = append(allowed, m)
 		}
 	}
@@ -228,6 +246,15 @@ func (b *Bridge) handleMessages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs})
+}
+
+// readableChat returns the stored id of chat when GET /messages may serve it: an
+// active group, or a dm_targets chat named by either of its addresses.
+func (b *Bridge) readableChat(ctx context.Context, chat types.JID) (types.JID, bool) {
+	if b.Policy.Status(ctx, chat).Active() {
+		return normalize(chat), true
+	}
+	return b.dmChat(ctx, chat)
 }
 
 func (b *Bridge) handleHealth(w http.ResponseWriter, _ *http.Request) {

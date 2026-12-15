@@ -33,11 +33,16 @@ allowed_senders = [
   # "123456789012345@lid",
 ]
 
-# Private chats POST /send may also write to, for example reminders to the owner. Empty by
-# default: nothing is implicit, and owner does not make the owner a target. Phone JIDs and
-# LIDs are accepted; a listed phone JID also matches its LID once the bot has seen it, and
-# the other way round. Groups are refused here. Inbound DMs are still never stored and never
-# call the bot. Proactive DMs carry more ban risk than group replies: list only the owner.
+# Private chats the bridge serves besides active groups, normally only the owner's chat with
+# the bot. Empty by default: nothing is implicit, and owner does not make the owner a target.
+# In a listed chat every message (both directions, POST /send included) is stored under one
+# chat id (the phone JID when known), only the prefix calls the bot (no mention or reply
+# trigger; same sender check, quota and ntfy rules as groups), media is not downloaded, and
+# POST /send may write and quote. Every other DM is ignored and never stored. DM history is
+# returned only by GET /messages?chat=<that DM>, never in listings across chats. Phone JIDs
+# and LIDs are accepted; a listed phone JID also matches its LID once the bot has seen it,
+# and the other way round. Groups are refused here. Proactive DMs carry more ban risk than
+# group replies: list only the owner.
 # dm_targets = [
 #   "5511999999999@s.whatsapp.net",
 # ]
