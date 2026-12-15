@@ -16,6 +16,15 @@ group_policy = "allowlist"
 #   "123456789012345@lid",
 # ]
 
+# owner_admin only: also serve the groups where an owner is a member but not an admin, for
+# the owner alone. Every message there is stored (media included) as context for the
+# owner's calls; anyone else who calls the bot, allowed_senders included, gets refusal_text.
+# POST /send may write there. Their history is private to the owner, like a DM: returned only
+# by GET /messages?chat=<that group> (and GET /media?chat=), never in listings across chats.
+# The webhook's group_access is "owner_member" there. Trade-off: anyone who adds the owner
+# and the bot to a group turns its storage on. Default false.
+# owner_member_groups = true
+
 # Groups always served. Required for "allowlist", optional extras for "owner_admin".
 # Get the JIDs from `zap-bridge groups`.
 allowed_groups = [
@@ -23,7 +32,8 @@ allowed_groups = [
 ]
 
 # owner_admin only: the reply, quoting the message, when anyone calls the bot in a group
-# that is not served. Sent at most once per group per hour; nothing is stored there.
+# that is not served (or anyone but the owner, in an owner-member group). Sent at most once
+# per group per hour; nothing is stored in a group that is not served.
 # refusal_text = "Só funciono em grupos em que o Victor é admin."
 
 # People allowed to call the bot. Phone JIDs and LIDs are both accepted; list both

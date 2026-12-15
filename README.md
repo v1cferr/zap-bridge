@@ -33,7 +33,8 @@ A message calls the bot only if all three checks pass, **in this order**:
 2. **Allowed sender**: the author is in `allowed_senders`, by phone JID or LID. Messages from
    other members are stored (as context) but never trigger. Under
    `sender_policy = "members"` this step lets every member through (see
-   [Members and the monthly quota](#members-and-the-monthly-quota)).
+   [Members and the monthly quota](#members-and-the-monthly-quota)). In an
+   [owner-member group](#owner-member-groups) only the owner passes, whatever the lists say.
 3. **Trigger**: one of
    - the text starts with the prefix (default `/zap`): case-insensitive, leading spaces and
      newlines are ignored, and the prefix must end at a word boundary (`/zapper` does not
@@ -119,20 +120,51 @@ every reconnect drop the cached answer; it also expires after an hour, and a fai
 retried after a minute. The owner is matched by phone JID and by LID, including in
 LID-addressed groups, using WhatsApp's LID mapping when the member list only carries one form.
 
+With `owner_member_groups = true`, a group where the owner is a member but **not** an admin is
+served too, for the owner alone; see [Owner-member groups](#owner-member-groups). Without it
+(the default) such a group is not active.
+
 In a group that is not active under `owner_admin`, nothing is stored. If **anyone** calls the
 bot there (prefix, mention or reply), it answers once, quoting the message, with
 `refusal_text` (default "Só funciono em grupos em que o Victor é admin."). It never reacts and
 never calls the webhook, and it refuses at most once per group per hour, so the refusal cannot
 be used to make the bot spam a group. A group whose lookup failed gets no refusal.
 
+### Owner-member groups
+
+`owner_member_groups = true` (default `false`, `owner_admin` only) adds a second tier: groups
+where the owner is a member but not an admin. In such a group:
+
+- every message is stored, and media is downloaded and transcribed, exactly as in an active
+  group, so a call by the owner has the whole group as context;
+- only the owner may call the bot (prefix or mention, or a reply to the bot unless
+  `reply_trigger = false`), matched by phone JID or LID like `sender_role = "owner"`. Anyone
+  else who calls it, `allowed_senders` included, gets the `refusal_text` treatment above:
+  once per group per hour, quoted, no reaction, no webhook, no quota used. Their messages are
+  still stored as context;
+- `POST /send` may write there, to answer the owner;
+- its history is private to the owner, like a DM: `GET /messages` and `GET /media` without
+  `chat=` leave it out, and `chat=<that group>` returns it;
+- the webhook payload says `"group_access": "owner_member"`;
+- the media endpoints that name a chat (`POST /media/fetch`, `/media/retry`, `/media/import`,
+  `/media/description` and `GET /media/file`) accept it like an active group. Below, a
+  *served* group is an active group or an owner-member group.
+
+A group in `allowed_groups` stays fully active whatever the owner's role. The status follows
+the same cache and group events as `owner_admin`: when the owner is promoted the group becomes
+fully active, when demoted it goes back to owner-only, and when the owner leaves nothing more
+is stored; the rows already stored stay, but `chat=` then answers 403 and they never appear
+without it.
+
 ## Security model
 
 - **Dedicated number.** Link a number used only by the bot, never a personal account. If
   WhatsApp bans it, nothing else is lost.
-- **Allowlists, default deny.** Only active groups are stored and answered in; only
-  `allowed_senders` can trigger. `POST /send` refuses (403) any chat that is neither an active
-  group nor listed in `dm_targets`, before looking at the rest of the request, so a confused
-  or compromised caller cannot make the bot write anywhere else.
+- **Allowlists, default deny.** Only served groups are stored and answered in; only
+  `allowed_senders` can trigger (only the owner in an owner-member group). `POST /send`
+  refuses (403) any chat that is neither a served group nor listed in `dm_targets`, before
+  looking at the rest of the request, so a confused or compromised caller cannot make the bot
+  write anywhere else.
 - **Direct messages: only `dm_targets`.** `dm_targets` (empty by default) lists the private
   chats the bridge serves: `POST /send` may write to them, and their messages are stored and
   may call the bot with the prefix. Every other direct message is ignored and never stored.
@@ -151,6 +183,13 @@ be used to make the bot spam a group. A group whose lookup failed gets no refusa
   admin and the bot is a member, and the Orca bot can read them through `GET /messages`. Anyone
   who makes the owner an admin of a group and adds the bot turns that group on. Keep
   `allowlist` if you want to approve each group explicitly.
+- **`owner_member_groups` trade-off.** Turning it on widens what is stored to every group the
+  owner and the bot are both members of, even where the owner has no say over who joins or
+  who adds the bot; anyone who adds the owner and the bot to a group turns its storage on. It
+  never widens who can spend a run (only the owner calls there) and its content follows the
+  DM rule: returned only when `chat=` names the group, never in listings across chats, and a
+  trigger from another chat never carries it (quoted lookups stay in the trigger's own chat).
+  Leave it off unless the owner wants the bot in groups they do not administer.
 - **Localhost only.** The HTTP API has no authentication of its own. zap-bridge refuses to
   start if `listen` is not a loopback address (`127.0.0.1`, `::1` or `localhost`).
 - **`members` trade-off.** With `sender_policy = "members"` anyone in an active group can
@@ -255,7 +294,9 @@ JID                      NAME     MEMBERS  ACTIVE (owner_admin)
 ```
 
 The last column applies the configured `group_policy`: `ACTIVE: allowlist` for groups in
-`allowed_groups`, and `no: not in allowed_groups` for the others under `allowlist`.
+`allowed_groups`, and `no: not in allowed_groups` for the others under `allowlist`. With
+`owner_member_groups = true`, a group where the owner is a member but not an admin shows
+`OWNER ONLY: owner member` instead of `no: owner not admin`.
 
 ### 5. Write the config
 
@@ -273,6 +314,7 @@ $EDITOR ~/.config/zap-bridge/config.toml
 | `allowed_groups`      | (required for allowlist)    | Group JIDs (`…@g.us`) always served.                          |
 | `allowed_senders`     | empty (nobody can trigger)  | Phone JIDs (`…@s.whatsapp.net`) and/or LIDs (`…@lid`).        |
 | `dm_targets`          | empty (no DMs)              | Private chats served: stored, `/zap` and `POST /send`.        |
+| `owner_member_groups` | `false`                     | Serve owner-member groups for the owner alone (owner_admin).  |
 | `refusal_text`        | "Só funciono em grupos…"    | Reply to a call in a group that is not active (owner_admin).  |
 | `sender_policy`       | `allowlist`                 | `allowlist` or `members` (see above).                         |
 | `monthly_quota`       | `10`                        | Calls per member per month, under `members`.                  |
@@ -451,6 +493,7 @@ On every trigger zap-bridge sends `POST <webhook_url>` with `Content-Type: appli
 {
   "chat": "120363000000000000@g.us",
   "chat_kind": "group",
+  "group_access": "owner_admin",
   "chat_name": "Family",
   "id": "3EB0C767D26A1D8E6E2B",
   "sender": "5511999999999@s.whatsapp.net",
@@ -481,6 +524,9 @@ On every trigger zap-bridge sends `POST <webhook_url>` with `Content-Type: appli
   chat's canonical id (the phone JID when known, see [Direct messages](#direct-messages)),
   `chat_name` is the sender's WhatsApp name, and the answer goes to `POST /send` with that
   same `chat`.
+- `group_access` is the group's tier: `owner_admin`, `allowlist` (listed in `allowed_groups`)
+  or `owner_member` (an [owner-member group](#owner-member-groups): the caller is always the
+  owner, and the group's content is private to the owner). Absent for a DM.
 - `text` is the full message text, prefix included (for an image or video it is the caption).
 - `sender` may be a LID (`…@lid`) in groups that use LID addressing.
 - `sender_name` is the sender's WhatsApp name (push name).
@@ -515,7 +561,8 @@ Bound to `listen` (default `127.0.0.1:8787`). All bodies are JSON; errors are
 Sends `text` to `chat`, as a reply to `quote_id` when given, then clears the ⏳ reaction on the
 quoted message. Returns `200 {"id": "<new message id>", "timestamp": "..."}`.
 
-`chat` may also be a private chat listed in `dm_targets` (`…@s.whatsapp.net` or `…@lid`):
+`chat` may be an active group or an [owner-member group](#owner-member-groups). It may also be
+a private chat listed in `dm_targets` (`…@s.whatsapp.net` or `…@lid`):
 
 ```json
 { "chat": "5511999999999@s.whatsapp.net", "text": "Reminder: dentist at 3 pm." }
@@ -529,7 +576,7 @@ last 4 digits, never the text.
 | Status | When                                                                    |
 | ------ | ----------------------------------------------------------------------- |
 | 400    | Bad JSON, unknown field, missing `chat`, empty `text`.                  |
-| 403    | `chat` is neither an active group nor in `dm_targets`. Nothing is sent. |
+| 403    | `chat` is neither a served group nor in `dm_targets`. Nothing is sent.  |
 | 404    | `quote_id` is not a stored message of that chat.                        |
 | 502    | WhatsApp refused or failed to send.                                     |
 
@@ -538,8 +585,9 @@ last 4 digits, never the text.
 Read-only context. Returns `{"messages": [...]}`, oldest first: the latest `limit` messages
 newer than `since`.
 
-- `chat`: a group JID that is active, or a private chat in `dm_targets` by either its phone
-  JID or its LID (403 otherwise). Omit for all active groups; DMs are never included then.
+- `chat`: a group JID that is active or owner-member, or a private chat in `dm_targets` by
+  either its phone JID or its LID (403 otherwise). Omit for all active groups; DMs and
+  owner-member groups are never included then.
 - `since`: RFC 3339 time or unix seconds. Optional.
 - `limit`: default 50, max 500.
 
@@ -608,7 +656,7 @@ already expired without waiting for a media retry each.
 | Status | When                                                                         |
 | ------ | ---------------------------------------------------------------------------- |
 | 400    | Bad JSON or base64, not a `waE2E.Message`, no media, or a sticker while off. |
-| 403    | `chat` is not an active group. Nothing is recorded or downloaded.            |
+| 403    | `chat` is not a served group. Nothing is recorded or downloaded.             |
 | 503    | WhatsApp is not connected; try again later.                                  |
 
 ### `POST /media/retry`
@@ -619,7 +667,7 @@ already expired without waiting for a media retry each.
 
 Downloads a `failed` or `expired` item again from the message stored with it (media retry
 included) and returns the item. A `downloaded` item is returned as is. 403 for a group that
-is not active, 404 for an unknown item, 409 when the item has no stored message (post it to
+is not served, 404 for an unknown item, 409 when the item has no stored message (post it to
 `/media/fetch` instead), 503 when WhatsApp is not connected.
 
 ### `POST /media/import`
@@ -650,7 +698,7 @@ symlinks. Imports are disabled while `import_root` is empty (the default).
 | Status | When                                                                     |
 | ------ | ------------------------------------------------------------------------ |
 | 400    | Bad JSON, relative path, not a regular file, missing `id` or bad `kind`. |
-| 403    | Imports disabled, `path` outside `import_root`, or group not active.     |
+| 403    | Imports disabled, `path` outside `import_root`, or group not served.     |
 | 404    | `path` does not exist.                                                   |
 | 413    | The file is larger than `media_max_mb`.                                  |
 
@@ -659,7 +707,8 @@ symlinks. Imports are disabled while `import_root` is empty (the default).
 Returns `{"media": [...]}`, oldest first: the latest `limit` items newer than `since` (by
 message time), in active groups only. DM media is not downloaded, so there are no DM items.
 
-- `chat`: a group JID; must be active (403 otherwise). Omit for all active groups.
+- `chat`: a group JID; must be active or owner-member (403 otherwise). Omit for all active
+  groups; owner-member groups are never included then.
 - `since`: RFC 3339 time or unix seconds.
 - `status`: `pending`, `downloaded`, `expired` or `failed`.
 - `undescribed=1`: only items without a description (the bot's work list).
@@ -697,7 +746,7 @@ flag.
 ### `GET /media/file?chat=&id=&frame=`
 
 Serves the item's file with its MIME type: the media itself, the thumbnail when the item is
-`expired`, or video frame `n` (0-based) with `frame=n`. 403 for a group that is not active,
+`expired`, or video frame `n` (0-based) with `frame=n`. 403 for a group that is not served,
 404 for an unknown item or frame, or an item without a file.
 
 ### `POST /media/description`
@@ -707,7 +756,7 @@ Serves the item's file with its MIME type: the media itself, the thumbnail when 
 ```
 
 Stores the bot's description and sets `described_at`; returns the item. 400 for an empty
-description, 403 for a group that is not active, 404 for an unknown item.
+description, 403 for a group that is not served, 404 for an unknown item.
 
 ### `GET /quota?month=`
 
