@@ -66,6 +66,10 @@ type Config struct {
 	// Owner lists the owner's JIDs, both the phone JID and the LID of one person.
 	// Used by PolicyOwnerAdmin.
 	Owner []string `toml:"owner"`
+	// OwnerMemberGroups also serves, under PolicyOwnerAdmin, the groups where an owner
+	// is a member but not an admin: stored in full, but only the owner may call the
+	// bot there, and their rows are read only with chat=. Off by default.
+	OwnerMemberGroups bool `toml:"owner_member_groups"`
 	// AllowedGroups lists the group JIDs (…@g.us) the bridge stores and answers in.
 	// Under PolicyOwnerAdmin they are served on top of the owner-admin groups.
 	AllowedGroups []string `toml:"allowed_groups"`

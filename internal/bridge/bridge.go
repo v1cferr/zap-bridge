@@ -44,7 +44,7 @@ type Notifier interface {
 	Send(ctx context.Context, p TriggerPayload) error
 }
 
-// Bridge stores messages from active groups and turns calls to the bot into webhooks.
+// Bridge stores messages from served groups and turns calls to the bot into webhooks.
 type Bridge struct {
 	WA WAClient
 	// Policy decides which groups are active (served).
@@ -63,7 +63,7 @@ type Bridge struct {
 	Log            *slog.Logger
 	// RefusalText answers a call in a group the policy refuses. Empty disables it.
 	RefusalText string
-	// Media downloads the media of active groups. Nil disables media handling.
+	// Media downloads the media of served groups. Nil disables media handling.
 	Media *Media
 	// Processor transcribes audio and extracts video frames in the background. Optional.
 	Processor *Processor
@@ -141,10 +141,11 @@ func (b *Bridge) HandleEvent(evt any) {
 	}
 }
 
-// HandleMessage stores a message from an active group or a dm_targets chat and,
-// when it calls the bot, reacts ⏳ and notifies the webhook in the background. In a
-// group the policy refuses, nothing is stored and a call to the bot gets the refusal
-// reply. Any other direct message is ignored and not stored.
+// HandleMessage stores a message from a served group (active or owner-member) or a
+// dm_targets chat and, when it calls the bot, reacts ⏳ and notifies the webhook in
+// the background. In a group the policy refuses, nothing is stored and a call to the
+// bot gets the refusal reply; in an owner-member group, a call by anyone but the
+// owner gets it too. Any other direct message is ignored and not stored.
 func (b *Bridge) HandleMessage(ctx context.Context, evt *events.Message) {
 	info := evt.Info
 	if !info.IsGroup {
@@ -155,7 +156,8 @@ func (b *Bridge) HandleMessage(ctx context.Context, evt *events.Message) {
 	if !ok {
 		return
 	}
-	if status := b.Policy.Status(ctx, info.Chat); !status.Active() {
+	status := b.Policy.Status(ctx, info.Chat)
+	if !status.Served() {
 		if status.Refusable() && b.callsBot(info, content) {
 			b.refuse(ctx, info, content, status)
 		}
@@ -169,10 +171,24 @@ func (b *Bridge) HandleMessage(ctx context.Context, evt *events.Message) {
 			b.saveMedia(ctx, info, evt.Message)
 		}()
 	}
-	if !b.isTrigger(info, content) {
+	if status.OwnerOnly() {
+		if !b.callsBot(info, content) {
+			return
+		}
+		if !b.isOwner(ctx, info) {
+			b.refuse(ctx, info, content, status)
+			return
+		}
+	} else if !b.isTrigger(info, content) {
 		return
 	}
-	b.trigger(ctx, info, m, content)
+	b.trigger(ctx, info, m, content, status.Access())
+}
+
+// isOwner reports whether a message was sent by the owner, matched like sender_role
+// owner: by the sender, its alternate address, or what the LID store records for it.
+func (b *Bridge) isOwner(ctx context.Context, info types.MessageInfo) bool {
+	return b.Policy.Owner.Has(b.senderJIDs(ctx, info)...)
 }
 
 // handleDM stores a message of a dm_targets chat, in either direction, under the
@@ -193,7 +209,7 @@ func (b *Bridge) handleDM(ctx context.Context, evt *events.Message) {
 	if !b.isDMTrigger(ctx, info, content) {
 		return
 	}
-	b.trigger(ctx, info, m, content)
+	b.trigger(ctx, info, m, content, "")
 }
 
 // isDMTrigger is isTrigger for a direct message: only the prefix calls the bot. The
@@ -227,7 +243,8 @@ func (b *Bridge) save(ctx context.Context, chat types.JID, info types.MessageInf
 }
 
 // trigger admits a call to the bot and hands it to the webhook in the background.
-func (b *Bridge) trigger(ctx context.Context, info types.MessageInfo, m store.Message, cnt content) {
+// access is the group's tier (GroupStatus.Access), "" for a DM.
+func (b *Bridge) trigger(ctx context.Context, info types.MessageInfo, m store.Message, cnt content, access string) {
 	c := b.identify(ctx, info)
 	if !b.admit(ctx, info, m.Text, &c) {
 		return
@@ -237,11 +254,11 @@ func (b *Bridge) trigger(ctx context.Context, info types.MessageInfo, m store.Me
 		sender = redactJID(info.Sender)
 	}
 	b.Log.Info("trigger", "chat", redactJID(info.Chat), "kind", chatKind(info), "id", m.ID,
-		"sender", sender, "role", c.role, "quota_used", c.used)
+		"sender", sender, "role", c.role, "quota_used", c.used, "access", access)
 	b.wg.Add(1)
 	go func() {
 		defer b.wg.Done()
-		b.handleTrigger(ctx, info, m, cnt, c)
+		b.handleTrigger(ctx, info, m, cnt, c, access)
 	}()
 }
 
@@ -318,7 +335,7 @@ func (b *Bridge) refuse(ctx context.Context, info types.MessageInfo, c content, 
 	b.refused[chat] = now
 	b.refusalMu.Unlock()
 
-	b.Log.Info("refusing call in inactive group", "chat", chat.String(), "id", info.ID, "status", status.String())
+	b.Log.Info("refusing call", "chat", chat.String(), "id", info.ID, "status", status.String())
 	quote := quoteOf(info, c.text)
 	b.wg.Add(1)
 	go func() {
@@ -358,22 +375,23 @@ func isMediaKind(kind string) bool {
 	return false
 }
 
-func (b *Bridge) handleTrigger(ctx context.Context, info types.MessageInfo, m store.Message, cnt content, c caller) {
+func (b *Bridge) handleTrigger(ctx context.Context, info types.MessageInfo, m store.Message, cnt content, c caller, access string) {
 	if err := b.WA.React(ctx, info.Chat, info.Sender.ToNonAD(), info.ID, PendingReaction); err != nil {
 		b.Log.Warn("react pending", "chat", redactJID(info.Chat), "id", m.ID, "err", err)
 	}
 	p := TriggerPayload{
-		Chat:       m.Chat,
-		ChatKind:   chatKind(info),
-		ChatName:   b.chatName(ctx, info),
-		ID:         m.ID,
-		Sender:     m.Sender,
-		SenderName: m.SenderName,
-		SenderRole: c.role,
-		QuotaUsed:  c.used,
-		Text:       m.Text,
-		Timestamp:  m.Timestamp,
-		Quoted:     b.buildQuoted(ctx, m.Chat, cnt),
+		Chat:        m.Chat,
+		ChatKind:    chatKind(info),
+		GroupAccess: access,
+		ChatName:    b.chatName(ctx, info),
+		ID:          m.ID,
+		Sender:      m.Sender,
+		SenderName:  m.SenderName,
+		SenderRole:  c.role,
+		QuotaUsed:   c.used,
+		Text:        m.Text,
+		Timestamp:   m.Timestamp,
+		Quoted:      b.buildQuoted(ctx, m.Chat, cnt),
 	}
 	b.notifyCall(c, b.notifyLabel(ctx, info), m.Text)
 	// Webhook.Send logs every failure itself.

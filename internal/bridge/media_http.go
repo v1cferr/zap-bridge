@@ -33,16 +33,17 @@ type FetchRequest struct {
 	SkipDownload bool `json:"skip_download,omitempty"`
 }
 
-// activeChat parses chat and checks it is an active group. On failure it has already
-// written the error response.
-func (b *Bridge) activeChat(w http.ResponseWriter, r *http.Request, raw string) (types.JID, bool) {
+// servedChat parses chat and checks it is a served group: active, or an
+// owner-member group, which is reachable only when a request names it. On failure
+// it has already written the error response.
+func (b *Bridge) servedChat(w http.ResponseWriter, r *http.Request, raw string) (types.JID, bool) {
 	chat, err := types.ParseJID(strings.TrimSpace(raw))
 	if err != nil || raw == "" {
 		writeError(w, http.StatusBadRequest, "chat must be a group JID")
 		return types.JID{}, false
 	}
-	if status := b.Policy.Status(r.Context(), chat); !status.Active() {
-		writeError(w, http.StatusForbidden, "chat is not an active group ("+status.String()+")")
+	if status := b.Policy.Status(r.Context(), chat); !status.Served() {
+		writeError(w, http.StatusForbidden, "chat is not a served group ("+status.String()+")")
 		return types.JID{}, false
 	}
 	return normalize(chat), true
@@ -56,7 +57,7 @@ func (b *Bridge) handleMediaFetch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 		return
 	}
-	chat, ok := b.activeChat(w, r, req.Chat)
+	chat, ok := b.servedChat(w, r, req.Chat)
 	if !ok {
 		return
 	}
@@ -163,7 +164,7 @@ func (b *Bridge) handleMediaList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	query := store.MediaQuery{Limit: DefaultListLimit}
 	if c := q.Get("chat"); c != "" {
-		chat, ok := b.activeChat(w, r, c)
+		chat, ok := b.servedChat(w, r, c)
 		if !ok {
 			return
 		}
@@ -205,9 +206,15 @@ func (b *Bridge) handleMediaList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// A group that is no longer active keeps its old rows; do not serve them.
+	// A group that is no longer active keeps its old rows; do not serve them. Without
+	// chat=, only active groups are listed: an owner-member group is served only when
+	// chat= names it.
 	allowed := items[:0]
 	for _, m := range items {
+		if query.Chat != "" && m.Chat == query.Chat {
+			allowed = append(allowed, m)
+			continue
+		}
 		if jid, err := types.ParseJID(m.Chat); err == nil && b.Policy.Status(r.Context(), jid).Active() {
 			allowed = append(allowed, m)
 		}
@@ -216,9 +223,9 @@ func (b *Bridge) handleMediaList(w http.ResponseWriter, r *http.Request) {
 }
 
 // mediaItem looks up the item named by the chat and id query parameters (or body
-// fields) of an active group. On failure it has already written the error response.
+// fields) of a served group. On failure it has already written the error response.
 func (b *Bridge) mediaItem(w http.ResponseWriter, r *http.Request, rawChat, id string) (store.Media, bool) {
-	chat, ok := b.activeChat(w, r, rawChat)
+	chat, ok := b.servedChat(w, r, rawChat)
 	if !ok {
 		return store.Media{}, false
 	}
@@ -379,7 +386,7 @@ func (b *Bridge) handleMediaImport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, ErrImportDisabled.Error())
 		return
 	}
-	chat, ok := b.activeChat(w, r, req.Chat)
+	chat, ok := b.servedChat(w, r, req.Chat)
 	if !ok {
 		return
 	}

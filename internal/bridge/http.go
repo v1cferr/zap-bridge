@@ -66,15 +66,16 @@ func (b *Bridge) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The chat check comes first: nothing else about the request matters if the
-	// chat is not one the bridge is allowed to speak in. A dm_targets chat is
+	// chat is not one the bridge is allowed to speak in: an active or owner-member
+	// group, or a dm_targets chat. A dm_targets chat is
 	// stored under its canonical id (key) but sent to as given.
 	ctx := r.Context()
 	key, dm := normalize(chat), false
-	if status := b.Policy.Status(ctx, chat); !status.Active() {
+	if status := b.Policy.Status(ctx, chat); !status.Served() {
 		canon, ok := b.dmChat(ctx, chat)
 		if !ok {
 			b.Log.Warn("send refused: chat not active", "chat", redactJID(chat), "status", status.String())
-			writeError(w, http.StatusForbidden, "chat is not an active group or a dm_targets entry ("+status.String()+")")
+			writeError(w, http.StatusForbidden, "chat is not a served group or a dm_targets entry ("+status.String()+")")
 			return
 		}
 		key, dm, chat = canon, true, chat.ToNonAD()
@@ -195,7 +196,7 @@ func (b *Bridge) handleMessages(w http.ResponseWriter, r *http.Request) {
 		}
 		key, ok := b.readableChat(r.Context(), chat)
 		if !ok {
-			writeError(w, http.StatusForbidden, "chat is not an active group or a dm_targets entry")
+			writeError(w, http.StatusForbidden, "chat is not a served group or a dm_targets entry")
 			return
 		}
 		query.Chat = key.String()
@@ -222,8 +223,8 @@ func (b *Bridge) handleMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A group that is no longer active keeps its old rows; do not serve them. Without
-	// chat=, only active groups are listed: a DM is private to the owner and is served
-	// only when chat= names it.
+	// chat=, only active groups are listed: a DM or an owner-member group is private
+	// to the owner and is served only when chat= names it.
 	allowed := msgs[:0]
 	for _, m := range msgs {
 		jid, err := types.ParseJID(m.Chat)
@@ -249,9 +250,9 @@ func (b *Bridge) handleMessages(w http.ResponseWriter, r *http.Request) {
 }
 
 // readableChat returns the stored id of chat when GET /messages may serve it: an
-// active group, or a dm_targets chat named by either of its addresses.
+// active or owner-member group, or a dm_targets chat named by either of its addresses.
 func (b *Bridge) readableChat(ctx context.Context, chat types.JID) (types.JID, bool) {
-	if b.Policy.Status(ctx, chat).Active() {
+	if b.Policy.Status(ctx, chat).Served() {
 		return normalize(chat), true
 	}
 	return b.dmChat(ctx, chat)
