@@ -127,14 +127,6 @@ func (b *Bridge) handleSend(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, SendResponse{ID: id, Timestamp: now})
 }
 
-// dmAllowed reports whether chat is a private chat listed in DMTargets, either as
-// given or through its other address (the LID of a phone JID, or the phone JID of a
-// LID) recorded in the local LID store. Groups and other servers never match.
-func (b *Bridge) dmAllowed(ctx context.Context, chat types.JID) bool {
-	_, ok := b.dmChat(ctx, chat)
-	return ok
-}
-
 // dmChat reports whether chat is a private chat listed in DMTargets and returns the
 // one id its messages are stored under: the phone JID when chat, one of hints (the
 // alternate addresses WhatsApp sends with a message) or the LID store knows it, else
