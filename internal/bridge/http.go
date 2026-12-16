@@ -104,6 +104,9 @@ func (b *Bridge) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "whatsapp send failed: "+err.Error())
 		return
 	}
+	// The call is answered: the watchdog stops waiting on it. A late answer, after the
+	// watchdog gave up, was already allowed above like any other send.
+	b.answered(key.String(), req.QuoteID)
 	if dm {
 		// Every DM send is logged, by the target's last digits only, never the text.
 		b.Log.Info("sent dm", "target", redactJID(chat), "id", id)

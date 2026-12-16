@@ -80,6 +80,9 @@ type Bridge struct {
 	QuotaText string
 	// Ntfy notifies the owner of calls by others (SenderModeMembers). Nil disables it.
 	Ntfy *Ntfy
+	// Watchdog re-sends the webhook, then apologizes, for a call nobody answered.
+	// Nil or a zero Timeout disables it. Set it before Start.
+	Watchdog *Watchdog
 
 	// ctx bounds the background work started by HandleMessage.
 	ctx context.Context
@@ -89,12 +92,23 @@ type Bridge struct {
 	refused   map[types.JID]time.Time
 
 	resumeOnce sync.Once
+
+	pendingMu sync.Mutex
+	pending   map[string]*pendingCall
 }
 
-// Start sets the context for background work and starts the media processor, if
-// any. Call it before handling events.
+// Start sets the context for background work and starts the reply watchdog and the
+// media processor, if any. Call it before handling events; Wait returns only once ctx
+// ends when the watchdog runs.
 func (b *Bridge) Start(ctx context.Context) {
 	b.ctx = ctx
+	if b.Watchdog.enabled() {
+		b.wg.Add(1)
+		go func() {
+			defer b.wg.Done()
+			b.runWatchdog(ctx)
+		}()
+	}
 	if b.Media != nil {
 		b.wg.Add(1)
 		go func() {
@@ -403,6 +417,7 @@ func (b *Bridge) handleTrigger(ctx context.Context, info types.MessageInfo, m st
 		Quoted:      b.buildQuoted(ctx, m.Chat, cnt),
 	}
 	b.notifyCall(c, b.notifyLabel(ctx, info), m.Text)
+	b.watch(info, p)
 	// Webhook.Send logs every failure itself.
 	_ = b.Notifier.Send(ctx, p)
 }
