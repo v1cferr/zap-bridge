@@ -356,6 +356,10 @@ func runBridge(ctx context.Context, opts options) error {
 			Language: cfg.TranscribeLanguage, Frames: cfg.VideoFrames, Log: logger,
 		},
 	}
+	if cfg.ReplyWatchdogTimeout > 0 {
+		b.Watchdog = &bridge.Watchdog{Timeout: cfg.ReplyWatchdogTimeout, Text: cfg.WatchdogText}
+		logger.Info("reply watchdog on", "timeout", cfg.ReplyWatchdogTimeout.String())
+	}
 	if cfg.SenderPolicy == config.SenderPolicyMembers {
 		if len(policy.Owner) == 0 {
 			logger.Warn("sender_policy members without owner: every caller outside allowed_senders has a quota")
