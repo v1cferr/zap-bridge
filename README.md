@@ -223,6 +223,10 @@ zap-bridge keeps a single long-lived connection:
 - If WhatsApp logs the device out, or the session is opened elsewhere ("stream replaced"),
   zap-bridge exits with status **3** instead of reconnecting. The systemd unit does not restart
   on status 3: run `zap-bridge login` again.
+- The [reply watchdog](#reply-watchdog) is off by default. When on, it sends at most one
+  extra message per unanswered call (the `watchdog_text` apology), only in a chat that is
+  still served, and never with a `reply_watchdog` under 30 s, so a slow run cannot turn into
+  a burst of bot messages. Keep the timeout well above a normal run's length.
 - On other crashes the systemd unit restarts slowly: 60 s between attempts and at most 5 starts
   in 30 minutes, then it stays down until someone looks.
 
@@ -324,6 +328,8 @@ $EDITOR ~/.config/zap-bridge/config.toml
 | `quota_text`              | "Você já usou suas 10…"     | Reply, once a month, to a member over the quota.                          |
 | `ntfy_topic_file`         | empty (no notices)          | File holding the ntfy topic, e.g. `/run/secrets/ntfy_topic`.              |
 | `ntfy_server`             | `https://ntfy.sh`           | ntfy server for the notices.                                              |
+| `reply_watchdog`          | empty (off)                 | Wait per stage for an answer before retry, then apology (≥ `30s`).        |
+| `watchdog_text`           | "Demorei aqui e não…"       | Reply quoting a call still unanswered after the retry.                    |
 | `prefix`                  | `/zap`                      | Command prefix.                                                           |
 | `reply_trigger`           | `true`                      | A reply quoting the bot calls it. `false`: prefix or mention.             |
 | `webhook_url`             | (required)                  | Orca bot webhook. Secret. `ZAP_BRIDGE_WEBHOOK_URL` wins.                  |
@@ -544,11 +550,35 @@ On every trigger zap-bridge sends `POST <webhook_url>` with `Content-Type: appli
   quoted message the bridge never stored (sent before the bot joined the group) falls back to
   the copy WhatsApp embeds in the reply: `id` and `sender` are always set, `text` and `kind`
   when that copy carries them, and `sender_name`, `timestamp` and `media` are absent.
+- `retry` is `1` when the [reply watchdog](#reply-watchdog) re-sends a call nobody answered;
+  absent on the first delivery. Everything else is the payload of the first delivery, so the
+  receiver can tell the two apart by `chat` + `id` and should not start a second run if the
+  first one is still alive.
 
 Delivery is retried on network errors, 5xx, 408 and 429, up to 5 tries with backoff
 2 s → 4 s → 8 s → 16 s. Other 4xx responses are not retried. Every failure is logged. The
 webhook should answer quickly (2xx) and do the work asynchronously, then reply with
 `POST /send` using `quote_id` = the payload's `id`.
+
+### Reply watchdog
+
+Off by default. With `reply_watchdog = "3m"` every call that reaches the webhook stays
+pending until a `POST /send` to the same chat quotes it (`quote_id` = the payload's `id`); a
+send without `quote_id`, or quoting another message, does not count.
+
+1. After one `reply_watchdog` with no answer, the same payload is sent again once, with
+   `"retry": 1`, and a warning is logged. The retry is not a new call: it does not count
+   against the monthly quota and sends no ntfy notice.
+2. After another `reply_watchdog` with no answer, the bot replies in the chat, quoting the
+   call, with `watchdog_text`, clears the ⏳ reaction, logs it and stops waiting. A late
+   `POST /send` quoting the call still goes through like any other send.
+
+Pending calls live in memory only: a restart forgets them, and nothing is re-sent or
+apologized for after it. At most 256 calls are tracked; when full, the oldest is forgotten.
+Before the retry and the apology the chat is checked again: if it is no longer served (a
+group the policy stopped serving, a DM removed from `dm_targets`), nothing is sent. Only
+admitted calls are tracked: refusals, quota replies, members over the quota and messages that
+do not call the bot never are.
 
 ## HTTP API
 
@@ -562,7 +592,8 @@ Bound to `listen` (default `127.0.0.1:8787`). All bodies are JSON; errors are
 ```
 
 Sends `text` to `chat`, as a reply to `quote_id` when given, then clears the ⏳ reaction on the
-quoted message. Returns `200 {"id": "<new message id>", "timestamp": "..."}`.
+quoted message and, with the [reply watchdog](#reply-watchdog) on, stops waiting on that call.
+Returns `200 {"id": "<new message id>", "timestamp": "..."}`.
 
 `chat` may be an active group or an [owner-member group](#owner-member-groups). It may also be
 a private chat listed in `dm_targets` (`…@s.whatsapp.net` or `…@lid`):

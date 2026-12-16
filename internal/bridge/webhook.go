@@ -35,6 +35,10 @@ type TriggerPayload struct {
 	Timestamp time.Time `json:"timestamp"`
 	// Quoted is the message the call replied to, when it replied to one.
 	Quoted *QuotedPayload `json:"quoted,omitempty"`
+	// Retry is 1 when the reply watchdog re-sends a call nobody answered within
+	// reply_watchdog; absent on the first delivery. The rest of the payload is the
+	// same as the first time, so the receiver can dedupe on chat and id.
+	Retry int `json:"retry,omitempty"`
 }
 
 // QuotedPayload describes the message a trigger replied to. When the bridge stored that

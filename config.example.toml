@@ -90,6 +90,16 @@ prefix = "/zap"
 # bot still does.
 # reply_trigger = true
 
+# Reply watchdog, off by default. With a duration (Go syntax, at least "30s"), every call
+# that reaches the webhook waits for a POST /send quoting it (quote_id = the call's id).
+# After one timeout with no answer the same payload is sent again once with "retry": 1 (no
+# quota, no ntfy notice); after another, the bot replies quoting the call with watchdog_text
+# and stops waiting (a late answer still goes through). Kept in memory: a restart forgets
+# pending calls. Each unanswered call costs one extra bot message: keep it well above a
+# normal run's length. Empty or "0": off.
+# reply_watchdog = "3m"
+# watchdog_text = "Demorei aqui e não consegui responder. Manda de novo, por favor?"
+
 # Orca bot webhook that receives every trigger. Secret. Leave it out here and set
 # ZAP_BRIDGE_WEBHOOK_URL instead (for example in a systemd EnvironmentFile).
 # webhook_url = "https://example.invalid/hooks/REPLACE_ME"
