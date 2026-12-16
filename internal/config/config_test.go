@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func writeConfig(t *testing.T, body string) string {
@@ -244,6 +245,31 @@ func TestDMTargets(t *testing.T) {
 	} {
 		if _, err := Load(writeConfig(t, `dm_targets = ["`+bad+`"]`)); err == nil {
 			t.Errorf("dm_targets entry %q must be rejected", bad)
+		}
+	}
+}
+
+func TestReplyWatchdog(t *testing.T) {
+	t.Setenv(WebhookURLEnv, "")
+	cfg, err := Load(filepath.Join(t.TempDir(), "missing.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ReplyWatchdogTimeout != 0 || cfg.WatchdogText != DefaultWatchdogText {
+		t.Fatalf("watchdog must be off by default with the default text: %+v", cfg)
+	}
+	for raw, want := range map[string]time.Duration{`""`: 0, `"0"`: 0, `"0s"`: 0, `"3m"`: 3 * time.Minute, `" 90s "`: 90 * time.Second} {
+		cfg, err := Load(writeConfig(t, "reply_watchdog = "+raw+"\nwatchdog_text = \"oops\"\n"))
+		if err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+		if cfg.ReplyWatchdogTimeout != want || cfg.WatchdogText != "oops" {
+			t.Fatalf("%s: got %s %q", raw, cfg.ReplyWatchdogTimeout, cfg.WatchdogText)
+		}
+	}
+	for _, raw := range []string{`"3"`, `"soon"`, `"10s"`, `"-3m"`} {
+		if _, err := Load(writeConfig(t, "reply_watchdog = "+raw+"\n")); err == nil {
+			t.Fatalf("reply_watchdog = %s must be refused", raw)
 		}
 	}
 }

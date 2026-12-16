@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -42,6 +43,12 @@ const (
 	DefaultQuotaTextFormat = "Você já usou suas %d chamadas do mês. O limite volta no dia 1."
 	// DefaultNtfyServer is the ntfy server that receives the call notifications.
 	DefaultNtfyServer = "https://ntfy.sh"
+	// DefaultWatchdogText is the reply, quoting the call, when the bot did not answer a
+	// call within two reply_watchdog timeouts.
+	DefaultWatchdogText = "Demorei aqui e não consegui responder. Manda de novo, por favor?"
+	// MinReplyWatchdog is the shortest reply_watchdog accepted: a shorter one would
+	// re-send runs that are only slow, and post apologies on top of real answers.
+	MinReplyWatchdog = 30 * time.Second
 )
 
 // Sender policies: who may call the bot in an active group.
@@ -102,6 +109,14 @@ type Config struct {
 	NtfyTopicFile string `toml:"ntfy_topic_file"`
 	// NtfyServer is the ntfy server URL.
 	NtfyServer string `toml:"ntfy_server"`
+	// ReplyWatchdog is how long a call may wait for a POST /send quoting it before
+	// the webhook is sent again, as a Go duration ("3m"). Empty or "0" (the default)
+	// disables the watchdog. Load parses it into ReplyWatchdogTimeout.
+	ReplyWatchdog string `toml:"reply_watchdog"`
+	// ReplyWatchdogTimeout is ReplyWatchdog parsed; 0 when the watchdog is off.
+	ReplyWatchdogTimeout time.Duration `toml:"-"`
+	// WatchdogText is the reply, quoting the call, when the retry got no answer either.
+	WatchdogText string `toml:"watchdog_text"`
 	// Prefix is the command prefix that triggers the bot, matched case-insensitively.
 	Prefix string `toml:"prefix"`
 	// ReplyTrigger makes a reply quoting one of the bot's messages call the bot. Nil
@@ -203,6 +218,14 @@ func Load(path string) (*Config, error) {
 	if cfg.NtfyServer == "" {
 		cfg.NtfyServer = DefaultNtfyServer
 	}
+	timeout, err := parseWatchdog(cfg.ReplyWatchdog)
+	if err != nil {
+		return nil, err
+	}
+	cfg.ReplyWatchdogTimeout = timeout
+	if strings.TrimSpace(cfg.WatchdogText) == "" {
+		cfg.WatchdogText = DefaultWatchdogText
+	}
 	cfg.SenderPolicy = strings.TrimSpace(cfg.SenderPolicy)
 	switch cfg.SenderPolicy {
 	case "":
@@ -247,6 +270,26 @@ func (c *Config) ValidateForRun() error {
 		return fmt.Errorf("config: webhook_url is empty; set it in the file or in $%s", WebhookURLEnv)
 	}
 	return nil
+}
+
+// parseWatchdog parses reply_watchdog: empty or a zero duration turns the watchdog
+// off; anything else must be a Go duration of at least MinReplyWatchdog.
+func parseWatchdog(raw string) (time.Duration, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "0" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("config: reply_watchdog %q must be a duration such as \"3m\": %w", raw, err)
+	}
+	if d == 0 {
+		return 0, nil
+	}
+	if d < MinReplyWatchdog {
+		return 0, fmt.Errorf("config: reply_watchdog %q must be 0 (off) or at least %s", raw, MinReplyWatchdog)
+	}
+	return d, nil
 }
 
 // parseDMTargets validates dm_targets and returns each entry in canonical form
