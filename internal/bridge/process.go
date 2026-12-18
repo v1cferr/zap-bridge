@@ -34,7 +34,7 @@ func (OSExec) Run(ctx context.Context, name string, args ...string) ([]byte, err
 
 // Processor pre-processes downloaded media in the background, one item at a time:
 // audio gets a whisper.cpp transcript, video gets evenly spaced frames plus a
-// transcript of its audio. The media table is the queue (processing = queued), so
+// transcript of its audio, an animated sticker gets StickerFrames PNG frames. The media table is the queue (processing = queued), so
 // the work survives restarts.
 type Processor struct {
 	Store *store.Store
@@ -154,6 +154,15 @@ func (p *Processor) process(ctx context.Context, item store.Media) result {
 			r.transcript = text
 		}
 		return r
+	case KindSticker:
+		if !item.Animated {
+			return result{state: store.ProcNone}
+		}
+		frames, err := extractStickerFrames(item.Path, StickerFrames)
+		if err != nil {
+			return result{state: store.ProcFailed, err: err.Error()}
+		}
+		return result{state: store.ProcDone, frames: frames}
 	}
 	return result{state: store.ProcNone}
 }

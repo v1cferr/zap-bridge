@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/BurntSushi/toml v1.6.0
+	github.com/gen2brain/webp v0.6.4
 	github.com/mdp/qrterminal/v4 v4.0.0
 	go.mau.fi/whatsmeow v0.0.0-20261209130540-c9d56b97bb4c
 	google.golang.org/protobuf v1.36.12
@@ -15,6 +16,7 @@ require (
 	github.com/beeper/argo-go v1.1.2 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
+	github.com/ebitengine/purego v0.10.1 // indirect
 	github.com/elliotchance/orderedmap/v3 v3.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-colorable v0.1.15 // indirect

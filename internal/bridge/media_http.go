@@ -257,6 +257,9 @@ func (b *Bridge) handleMediaFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		path, ctype = item.Frames[n], "image/jpeg"
+		if filepath.Ext(path) == ".png" {
+			ctype = "image/png" // animated sticker frames
+		}
 	}
 	if path == "" {
 		writeError(w, http.StatusNotFound, "no file for this item (status "+item.Status+")")
