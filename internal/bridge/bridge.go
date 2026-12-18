@@ -495,8 +495,9 @@ func extract(msg *waE2E.Message) (content, bool) {
 	case msg.ImageMessage != nil:
 		m := msg.GetImageMessage()
 		c.kind, c.text, ctxInfo = KindImage, m.GetCaption(), m.GetContextInfo()
-	case msg.VideoMessage != nil:
-		m := msg.GetVideoMessage()
+	case msg.VideoMessage != nil, msg.PtvMessage != nil:
+		// A video note (PTV, the round video) is a VideoMessage in its own field.
+		m := videoOf(msg)
 		c.kind, c.text, ctxInfo = KindVideo, m.GetCaption(), m.GetContextInfo()
 	case msg.AudioMessage != nil:
 		c.kind, ctxInfo = KindAudio, msg.GetAudioMessage().GetContextInfo()

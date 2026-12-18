@@ -84,8 +84,8 @@ func mediaPart(msg *waE2E.Message) (part, bool) {
 	case msg.GetImageMessage() != nil:
 		m := msg.GetImageMessage()
 		return part{KindImage, m.GetMimetype(), "", m.GetCaption(), fileSize(m.GetFileLength()), m.GetJPEGThumbnail()}, true
-	case msg.GetVideoMessage() != nil:
-		m := msg.GetVideoMessage()
+	case videoOf(msg) != nil:
+		m := videoOf(msg)
 		return part{KindVideo, m.GetMimetype(), "", m.GetCaption(), fileSize(m.GetFileLength()), m.GetJPEGThumbnail()}, true
 	case msg.GetAudioMessage() != nil:
 		m := msg.GetAudioMessage()
@@ -100,6 +100,15 @@ func mediaPart(msg *waE2E.Message) (part, bool) {
 		return part{KindSticker, m.GetMimetype(), "", "", fileSize(m.GetFileLength()), nil}, true
 	}
 	return part{}, false
+}
+
+// videoOf returns the video of msg: a regular video (GIFs included, they are videos
+// with GifPlayback set) or a video note (PTV), or nil.
+func videoOf(msg *waE2E.Message) *waE2E.VideoMessage {
+	if v := msg.GetVideoMessage(); v != nil {
+		return v
+	}
+	return msg.GetPtvMessage()
 }
 
 // fileSize converts a protobuf file length to int64, clamping at
