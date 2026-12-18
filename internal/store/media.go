@@ -41,8 +41,9 @@ type Media struct {
 	Caption   string    `json:"caption,omitempty"`
 	// Size is the size announced by WhatsApp, in bytes.
 	Size int64 `json:"size"`
-	// FileSHA256 is the hex SHA-256 of the plaintext file as WhatsApp announces it. The
-	// same sticker or image sent again, in any chat, has the same hash.
+	// FileSHA256 is the hex SHA-256 of the plaintext file: as the sender announces it
+	// until the item is downloaded, then as computed from the file itself. The same
+	// sticker or image sent again has the same hash.
 	FileSHA256 string `json:"file_sha256,omitempty"`
 	// Animated is set for animated stickers, whose Frames are extracted like a video's.
 	Animated bool `json:"animated,omitempty"`
@@ -151,14 +152,20 @@ func migrateMedia(db *sql.DB) error {
 			return fmt.Errorf("add media.%s: %w", c.name, err)
 		}
 	}
-	_, err = db.Exec(`CREATE INDEX IF NOT EXISTS media_file_sha256 ON media (file_sha256) WHERE file_sha256 <> ''`)
+	// The description cache looks items up by chat and hash. (An earlier, partial
+	// index on the hash alone was never picked by the planner.)
+	_, err = db.Exec(`DROP INDEX IF EXISTS media_file_sha256;
+		CREATE INDEX IF NOT EXISTS media_chat_sha256 ON media (chat, file_sha256)`)
 	return err
 }
 
-// sharedKinds are the kinds whose description is shared by file hash: a description
-// saved for one item also describes every other item of these kinds with the same
-// FileSHA256, in any chat. A sticker or an image is fully described by its pixels, and
-// stickers in particular are sent again and again. Other kinds keep their own.
+// sharedKinds are the kinds whose description is shared by file hash within a chat:
+// a description saved for one downloaded item also describes the other downloaded
+// items of these kinds with the same verified FileSHA256 in the same chat. A sticker
+// or an image is fully described by its pixels, and stickers in particular are sent
+// again and again. The cache never crosses chats: a description written where only
+// the owner is served must not reach a group served to its members. Other kinds keep
+// their own descriptions.
 const sharedKinds = `('image', 'sticker')`
 
 const mediaColumns = `chat, id, sender, timestamp, kind, mime, file_name, caption, size, path,
@@ -167,8 +174,6 @@ const mediaColumns = `chat, id, sender, timestamp, kind, mime, file_name, captio
 
 // AddMedia records m when (chat, id) is not stored yet and reports whether it did. An
 // existing item is left alone, so a redelivered message or a repeated fetch is harmless.
-// A new item of a sharedKinds kind whose file hash is already described
-// arrives with that description.
 func (s *Store) AddMedia(ctx context.Context, m Media) (bool, error) {
 	if m.Status == "" {
 		m.Status = MediaPending
@@ -188,21 +193,37 @@ func (s *Store) AddMedia(ctx context.Context, m Media) (bool, error) {
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	if err != nil || n != 1 {
+	return n == 1, err
+}
+
+// SetVerifiedHash records the SHA-256 computed from a downloaded item's file and, when
+// the item has no description yet, gives it the latest description of a downloaded
+// item of the same file in the same chat (sharedKinds only). It reports whether it
+// inherited one. Call it only after the download succeeded: the sender's announced hash
+// is never trusted for the cache.
+func (s *Store) SetVerifiedHash(ctx context.Context, chat, id, hash string) (bool, error) {
+	if err := s.exec(ctx, `UPDATE media SET file_sha256 = ? WHERE chat = ? AND id = ?`, hash, chat, id); err != nil {
 		return false, err
 	}
-	if m.FileSHA256 != "" && m.Description == "" {
-		// Inherit the latest description of the same file, if any.
-		_, err = s.db.ExecContext(ctx, `
-			UPDATE media SET (description, described_at) = (
-				SELECT description, described_at FROM media
-				WHERE file_sha256 = ?1 AND kind IN `+sharedKinds+` AND description <> ''
-				ORDER BY described_at DESC, rowid DESC LIMIT 1)
-			WHERE chat = ?2 AND id = ?3 AND kind IN `+sharedKinds+` AND EXISTS (
-				SELECT 1 FROM media WHERE file_sha256 = ?1 AND kind IN `+sharedKinds+` AND description <> '')`,
-			m.FileSHA256, m.Chat, m.ID)
+	if hash == "" {
+		return false, nil
 	}
-	return true, err
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE media SET (description, described_at) = (
+			SELECT description, described_at FROM media
+			WHERE chat = ?1 AND file_sha256 = ?3 AND file_sha256 <> '' AND status = ?4
+				AND kind IN `+sharedKinds+` AND description <> ''
+			ORDER BY described_at DESC, rowid DESC LIMIT 1)
+		WHERE chat = ?1 AND id = ?2 AND status = ?4 AND kind IN `+sharedKinds+` AND description = '' AND EXISTS (
+			SELECT 1 FROM media
+			WHERE chat = ?1 AND file_sha256 = ?3 AND file_sha256 <> '' AND status = ?4
+				AND kind IN `+sharedKinds+` AND description <> '')`,
+		chat, id, hash, MediaDownloaded)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // GetMedia returns one media item.
@@ -252,9 +273,10 @@ func (s *Store) FinishProcessing(ctx context.Context, chat, id, state, errMsg, t
 		WHERE chat = ? AND id = ?`, state, errMsg, transcript, string(f), chat, id)
 }
 
-// SetDescription stores the bot's description of an item. When the item is of a
-// sharedKinds kind and has a file hash, the description also fills the
-// other items of those kinds with the same hash that have none yet; shared is how many.
+// SetDescription stores the bot's description of an item. When the item is a
+// downloaded item of a sharedKinds kind, the description also fills the downloaded
+// items of those kinds in the same chat with the same verified hash that have none
+// yet; shared is how many.
 func (s *Store) SetDescription(ctx context.Context, chat, id, description string, at time.Time) (shared int64, err error) {
 	if err := s.exec(ctx, `UPDATE media SET description = ?, described_at = ? WHERE chat = ? AND id = ?`,
 		description, at.Unix(), chat, id); err != nil {
@@ -262,10 +284,11 @@ func (s *Store) SetDescription(ctx context.Context, chat, id, description string
 	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE media SET description = ?1, described_at = ?2
-		WHERE description = '' AND kind IN `+sharedKinds+` AND file_sha256 = (
-			SELECT file_sha256 FROM media
-			WHERE chat = ?3 AND id = ?4 AND file_sha256 <> '' AND kind IN `+sharedKinds+`)`,
-		description, at.Unix(), chat, id)
+		WHERE chat = ?3 AND description = '' AND status = ?5 AND kind IN `+sharedKinds+`
+			AND file_sha256 <> '' AND file_sha256 = (
+				SELECT file_sha256 FROM media
+				WHERE chat = ?3 AND id = ?4 AND file_sha256 <> '' AND status = ?5 AND kind IN `+sharedKinds+`)`,
+		description, at.Unix(), chat, id, MediaDownloaded)
 	if err != nil {
 		return 0, err
 	}

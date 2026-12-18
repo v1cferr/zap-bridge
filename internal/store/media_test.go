@@ -109,10 +109,23 @@ func TestDescriptionSharedByHash(t *testing.T) {
 	ctx := context.Background()
 	s := openTest(t)
 	base := time.Unix(1_700_000_000, 0).UTC()
-	add := func(chat, id, kind, hash string) {
+	// add records an item and, unless failed, marks it downloaded with a verified hash.
+	add := func(chat, id, kind, hash string, failed bool) {
 		t.Helper()
 		if ok, err := s.AddMedia(ctx, Media{Chat: chat, ID: id, Timestamp: base, Kind: kind, FileSHA256: hash}); err != nil || !ok {
 			t.Fatalf("AddMedia %s = %v, %v", id, ok, err)
+		}
+		if failed {
+			if err := s.SetMediaDownload(ctx, chat, id, MediaFailed, "boom", "", ProcNone, nil); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		if err := s.SetMediaDownload(ctx, chat, id, MediaDownloaded, "", "/x/"+id, ProcNone, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.SetVerifiedHash(ctx, chat, id, hash); err != nil {
+			t.Fatal(err)
 		}
 	}
 	desc := func(chat, id string) string {
@@ -123,47 +136,87 @@ func TestDescriptionSharedByHash(t *testing.T) {
 		}
 		return m.Description
 	}
-	add("g1@g.us", "S1", "sticker", "aa")
-	add("g2@g.us", "S2", "sticker", "aa") // same sticker, another chat
-	add("g1@g.us", "S3", "sticker", "bb") // another sticker
-	add("g1@g.us", "S4", "sticker", "")   // no hash: never shared
-	add("g1@g.us", "V1", "video", "aa")   // not a shared kind
-	// Same file, but it already has its own description (imported with one).
-	if _, err := s.AddMedia(ctx, Media{Chat: "g1@g.us", ID: "S5", Timestamp: base, Kind: "sticker", FileSHA256: "aa",
-		Description: "already described", DescribedAt: base}); err != nil {
+	add("g1@g.us", "S1", "sticker", "aa", false)
+	add("g1@g.us", "S2", "sticker", "aa", false) // same sticker, same chat
+	add("g2@g.us", "X1", "sticker", "aa", false) // same sticker, another chat: never shared
+	add("g1@g.us", "S3", "sticker", "bb", false) // another sticker
+	add("g1@g.us", "S4", "sticker", "", false)   // no hash: never shared
+	add("g1@g.us", "V1", "video", "aa", false)   // not a shared kind
+	add("g1@g.us", "F1", "sticker", "aa", true)  // download failed: hash not verified
+	// Same file, but it already has its own description.
+	add("g1@g.us", "S5", "sticker", "aa", false)
+	if _, err := s.SetDescription(ctx, "g1@g.us", "S5", "already described", base); err != nil {
 		t.Fatal(err)
+	}
+	// That description already reached S1 and S2: describe them again on purpose.
+	for _, id := range []string{"S1", "S2"} {
+		if err := s.exec(ctx, `UPDATE media SET description = '' WHERE chat = 'g1@g.us' AND id = ?`, id); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	shared, err := s.SetDescription(ctx, "g1@g.us", "S1", "a cat waving", base.Add(time.Hour))
 	if err != nil || shared != 1 {
 		t.Fatalf("SetDescription shared = %d, %v; want 1 (S2)", shared, err)
 	}
-	for id, want := range map[string]string{"S1": "a cat waving", "S3": "", "S4": "", "V1": "", "S5": "already described"} {
+	for id, want := range map[string]string{
+		"S1": "a cat waving", "S2": "a cat waving", "S3": "", "S4": "", "V1": "", "F1": "", "S5": "already described",
+	} {
 		if got := desc("g1@g.us", id); got != want {
 			t.Errorf("%s description = %q, want %q", id, got, want)
 		}
 	}
-	if got := desc("g2@g.us", "S2"); got != "a cat waving" {
-		t.Errorf("S2 description = %q", got)
+	if got := desc("g2@g.us", "X1"); got != "" {
+		t.Errorf("a description crossed chats: X1 = %q", got)
 	}
 
-	// A new item of a described file arrives described, with the latest description.
-	add("g3@g.us", "S6", "sticker", "aa")
-	m, _ := s.GetMedia(ctx, "g3@g.us", "S6")
+	// A new download of a described file in the same chat arrives described, with the
+	// latest description; in another chat it does not.
+	add("g1@g.us", "S6", "sticker", "aa", false)
+	m, _ := s.GetMedia(ctx, "g1@g.us", "S6")
 	if m.Description != "a cat waving" || !m.DescribedAt.Equal(base.Add(time.Hour)) {
 		t.Fatalf("S6 = %q at %v", m.Description, m.DescribedAt)
 	}
-	add("g3@g.us", "I1", "image", "aa") // images share with stickers of the same bytes
-	if got := desc("g3@g.us", "I1"); got != "a cat waving" {
+	add("g1@g.us", "I1", "image", "aa", false) // images share with stickers of the same bytes
+	if got := desc("g1@g.us", "I1"); got != "a cat waving" {
 		t.Errorf("I1 description = %q", got)
 	}
-	add("g3@g.us", "V2", "video", "aa")
-	if got := desc("g3@g.us", "V2"); got != "" {
-		t.Errorf("V2 description = %q, videos do not share", got)
-	}
-	add("g3@g.us", "S7", "sticker", "cc")
+	add("g3@g.us", "S7", "sticker", "aa", false)
 	if got := desc("g3@g.us", "S7"); got != "" {
-		t.Errorf("S7 description = %q", got)
+		t.Errorf("a description crossed chats: S7 = %q", got)
+	}
+	// Recording an item is not enough: the announced hash is not trusted.
+	if _, err := s.AddMedia(ctx, Media{Chat: "g1@g.us", ID: "P1", Timestamp: base, Kind: "sticker", FileSHA256: "aa"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := desc("g1@g.us", "P1"); got != "" {
+		t.Errorf("a pending item inherited a description: %q", got)
+	}
+	add("g1@g.us", "F2", "sticker", "aa", true)
+	if got := desc("g1@g.us", "F2"); got != "" {
+		t.Errorf("a failed item inherited a description: %q", got)
+	}
+}
+
+// The description cache must use the (chat, file_sha256) index, not scan the table.
+func TestDescriptionCacheUsesIndex(t *testing.T) {
+	s := openTest(t)
+	rows, err := s.db.Query(`EXPLAIN QUERY PLAN SELECT 1 FROM media WHERE chat = ? AND file_sha256 = ? AND file_sha256 <> ''`, "g", "aa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if got := strings.Join(plan, "; "); !strings.Contains(got, "media_chat_sha256") {
+		t.Fatalf("query plan does not use media_chat_sha256: %s", got)
 	}
 }
 
