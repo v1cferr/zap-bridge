@@ -422,6 +422,11 @@ alone. zap-bridge keeps a local copy of each item plus text the bot can use: a t
 audio and video, frames for video, and a description the bot itself writes after looking at
 an image or a PDF.
 
+**Behavior change:** stickers used to be skipped unless `download_stickers = true`. They
+are now downloaded by default, like other media: a served group's stickers fill the media
+directory and, when animated, the processing queue. Set `download_stickers = false` to keep
+the old behavior.
+
 ### What is stored where
 
 | What                           | Where                                                         |
@@ -440,8 +445,10 @@ Directories are `0700` and files `0600`. Nothing leaves the machine: see the
 - **New messages** in served groups: images, videos (GIFs and round video notes included),
   audio (voice notes included), documents and stickers are downloaded as soon as they arrive.
   `download_stickers = false` skips stickers. Files larger than `media_max_mb` are recorded as
-  `failed`. Lottie stickers (`application/was`, vector animations) are recorded as `failed`
-  with `"error": "unsupported lottie sticker"` and never downloaded.
+  `failed`. A downloaded file whose SHA-256 does not match the `fileSHA256` the message
+  announced is recorded as `failed` too. Lottie stickers (`application/was`, vector
+  animations) are recorded as `failed` with `"error": "unsupported lottie sticker"` and never
+  downloaded.
 - **History**: the Orca bot posts old media messages to `POST /media/fetch`. These items are
   not in the messages table, only in the media table.
 - Downloads run one at a time, at least 2 s apart, through the bridge's single connection.
@@ -470,10 +477,14 @@ Its queue is the `processing` column, so it resumes after a restart.
 - **Video**: `video_frames` (default 4) evenly spaced JPEG frames, plus a transcript of the
   audio track. A video without audio keeps its frames; `processing_error` notes the missing
   transcript.
-- **Animated stickers** (multi-frame WebP): 3 evenly spaced, fully composited PNG frames.
-  `animated` is set from the message and checked against the file's header. The frames are
-  decoded in-process (libwebp's animation decoder translated to Go), so no extra program is
-  needed.
+- **Animated stickers** (multi-frame WebP): 3 evenly spaced PNG frames, composited the way a
+  player shows them (blending and disposal applied). `animated` is set from the message and
+  checked against the file's header. Frames are decoded in-process with
+  `golang.org/x/image/webp`, one at a time onto a single canvas, stopping at the last frame
+  needed, so no extra program is needed. Before any pixel is decoded, the RIFF headers are
+  checked: a file over 5 MB, a canvas over 1024 px per side, more than 500 frames or more than
+  64 Mpixels to decode marks the item `processing: failed` at download time, so it is never
+  queued or retried. One extraction is also limited to 30 s.
 - **Images, static stickers and documents**: nothing; the Orca bot reads images, static
   stickers (WebP, at `path`) and PDFs itself and posts a description. `.docx`, `.xlsx` and
   the like are only kept.
@@ -784,10 +795,10 @@ Each item:
 
 Empty optional fields (`file_name`, `caption`, `file_sha256`, `animated`, `error`,
 `processing_error`, `transcript`, `frames`, `description`, `described_at`) are left out.
-`file_sha256` is the hex SHA-256 of the file as WhatsApp announces it; `animated` marks an
-animated sticker. An `expired` item whose `path` is the
-message's thumbnail has `"thumbnail_only": true`; the GET `/messages` summary carries the same
-flag.
+`file_sha256` is the hex SHA-256 of the file: as the message announces it until the item is
+downloaded, then as computed from the file itself. `animated` marks an animated sticker. An
+`expired` item whose `path` is the message's thumbnail has `"thumbnail_only": true`; the GET
+`/messages` summary carries the same flag.
 
 ### `GET /media/file?chat=&id=&frame=`
 
@@ -805,10 +816,13 @@ sticker. 403 for a group that is not served,
 Stores the bot's description and sets `described_at`; returns the item. 400 for an empty
 description, 403 for a group that is not served, 404 for an unknown item.
 
-Descriptions of stickers and images are cached by `file_sha256`: saving one also fills every
-undescribed sticker or image with the same hash, in any chat, and a new item whose file was
-already described arrives with that description (and `described_at`). Items that already
-have a description keep it. Other kinds keep per-item descriptions.
+Descriptions of stickers and images are cached by `file_sha256` within a chat: saving one also
+fills every undescribed, downloaded sticker or image of the same chat with the same hash, and
+a new item of that chat whose download succeeded, with the hash checked against the file,
+arrives with that description (and `described_at`). The cache never crosses chats, so a
+description written in an owner-member group never reaches a group served to its members, and
+a message that only announces a hash learns nothing. Items that already have a description
+keep it. Other kinds keep per-item descriptions.
 
 ### `GET /quota?month=`
 
