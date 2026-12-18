@@ -1,7 +1,9 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -204,6 +206,15 @@ func (m *Media) Record(ctx context.Context, ref MediaRef, ts time.Time, msg *waE
 // (a fresh copy from the caller may carry a newer download path).
 func (m *Media) Download(ctx context.Context, ref MediaRef, msg *waE2E.Message) (store.Media, error) {
 	chat, id := normalize(ref.Chat).String(), ref.ID
+	if p, _ := mediaPart(msg); p.kind == KindSticker && p.lottie {
+		// Nothing here can render a Lottie animation: record it without waiting for
+		// the download gate, and never download it.
+		item, err := m.Store.GetMedia(ctx, chat, id)
+		if err != nil || item.Status == store.MediaDownloaded {
+			return item, err
+		}
+		return m.finish(ctx, item, store.MediaFailed, ErrLottieSticker, "", nil)
+	}
 	if err := m.wait(ctx); err != nil {
 		return store.Media{}, err
 	}
@@ -229,8 +240,9 @@ func (m *Media) Download(ctx context.Context, ref MediaRef, msg *waE2E.Message) 
 	} else if raw, err := proto.Marshal(msg); err == nil {
 		item.Raw = raw
 	}
-	if p, _ := mediaPart(msg); p.kind == KindSticker && p.lottie {
-		// Nothing here can render a Lottie animation: record it and do not download.
+	announced, _ := mediaPart(msg)
+	if announced.kind == KindSticker && announced.lottie {
+		// A stored Lottie message (a restart between recording and finishing it).
 		return m.finish(ctx, item, store.MediaFailed, ErrLottieSticker, "", nil)
 	}
 	if m.MaxBytes > 0 && item.Size > m.MaxBytes {
@@ -256,6 +268,11 @@ func (m *Media) Download(ctx context.Context, ref MediaRef, msg *waE2E.Message) 
 		return m.finish(ctx, item, store.MediaFailed,
 			fmt.Sprintf("too large: %d MB, media_max_mb is %d", len(data)>>20, m.MaxBytes>>20), "", item.Raw)
 	}
+	sum := sha256.Sum256(data)
+	if len(announced.sha256) > 0 && !bytes.Equal(announced.sha256, sum[:]) {
+		return m.finish(ctx, item, store.MediaFailed, "file hash does not match the announced fileSHA256", "", item.Raw)
+	}
+	item.FileSHA256 = hex.EncodeToString(sum[:])
 	path, err := m.write(chat, id, extension(item.Mime, item.FileName), data)
 	if err != nil {
 		return m.finish(ctx, item, store.MediaFailed, "save file: "+err.Error(), "", item.Raw)
@@ -264,17 +281,39 @@ func (m *Media) Download(ctx context.Context, ref MediaRef, msg *waE2E.Message) 
 	return m.finish(ctx, item, store.MediaDownloaded, "", path, nil)
 }
 
-// finish records the outcome. raw is kept only for failures worth retrying.
+// finish records the outcome. raw is kept only for failures worth retrying. For a
+// download, item.FileSHA256 must be the hash computed from the file.
 func (m *Media) finish(ctx context.Context, item store.Media, status, errMsg, path string, raw []byte) (store.Media, error) {
-	proc := store.ProcNone
+	proc, procErr := store.ProcNone, ""
 	if status == store.MediaDownloaded {
 		if item.Kind == KindSticker {
 			m.checkAnimated(ctx, &item, path)
 		}
 		proc = needsProcessing(item)
+		if item.Kind == KindSticker && item.Animated {
+			// Refuse oversized animations here, so they are never queued or decoded.
+			if _, err := checkStickerFile(path); err != nil {
+				proc, procErr = store.ProcFailed, err.Error()
+				m.Log.Warn("animated sticker refused", "chat", item.Chat, "id", item.ID, "err", err)
+			}
+		}
 	}
 	if err := m.Store.SetMediaDownload(ctx, item.Chat, item.ID, status, errMsg, path, proc, raw); err != nil {
 		return item, err
+	}
+	if procErr != "" {
+		if err := m.Store.SetProcessing(ctx, item.Chat, item.ID, proc, procErr); err != nil {
+			return item, err
+		}
+	}
+	if status == store.MediaDownloaded {
+		inherited, err := m.Store.SetVerifiedHash(ctx, item.Chat, item.ID, item.FileSHA256)
+		if err != nil {
+			return item, err
+		}
+		if inherited {
+			m.Log.Info("description inherited by file hash", "chat", item.Chat, "id", item.ID)
+		}
 	}
 	if proc == store.ProcQueued && m.OnQueued != nil {
 		m.OnQueued()

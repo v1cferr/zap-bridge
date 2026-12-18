@@ -158,7 +158,9 @@ func (p *Processor) process(ctx context.Context, item store.Media) result {
 		if !item.Animated {
 			return result{state: store.ProcNone}
 		}
-		frames, err := extractStickerFrames(item.Path, StickerFrames)
+		sctx, cancel := context.WithTimeout(ctx, stickerTimeout)
+		frames, err := extractStickerFrames(sctx, item.Path, StickerFrames)
+		cancel()
 		if err != nil {
 			return result{state: store.ProcFailed, err: err.Error()}
 		}
