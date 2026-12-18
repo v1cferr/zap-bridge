@@ -21,12 +21,19 @@ type fakeDL struct {
 	calls int
 	data  []byte
 	err   error
+	// audio and audioErr answer downloads of a bare AudioMessage (the sound of an audio
+	// sticker) when either is set.
+	audio    []byte
+	audioErr error
 }
 
-func (f *fakeDL) DownloadMedia(context.Context, MediaRef, *waE2E.Message) ([]byte, error) {
+func (f *fakeDL) DownloadMedia(_ context.Context, _ MediaRef, msg *waE2E.Message) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
+	if msg.GetAudioMessage() != nil && (f.audio != nil || f.audioErr != nil) {
+		return f.audio, f.audioErr
+	}
 	return f.data, f.err
 }
 

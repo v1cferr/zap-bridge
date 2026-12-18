@@ -478,9 +478,22 @@ type content struct {
 	mentioned []string
 }
 
+// unwrap returns the message inside the wrappers WhatsApp adds around content:
+// ephemeral and view-once messages, audio and Lottie stickers (FutureProofMessages
+// around a stickerMessage), documents with a caption, edits and the like. Live events
+// arrive unwrapped by whatsmeow, but a raw message posted to /media/fetch or stored for
+// a later download does not. Unwrapping twice is harmless.
+func unwrap(msg *waE2E.Message) *waE2E.Message {
+	if msg == nil {
+		return nil
+	}
+	return events.UnwrapMessage(msg)
+}
+
 // extract pulls the storable content out of a message. It returns false for
 // messages that carry nothing a person wrote (protocol messages, key distribution).
 func extract(msg *waE2E.Message) (content, bool) {
+	msg = unwrap(msg)
 	if msg == nil {
 		return content{}, false
 	}

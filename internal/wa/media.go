@@ -146,6 +146,11 @@ func (f *mediaFetcher) onEvent(evt any) {
 
 // downloadable returns the media part of msg.
 func downloadable(msg *waE2E.Message) whatsmeow.DownloadableMessage {
+	if msg == nil {
+		return nil
+	}
+	// Raw messages (POST /media/fetch, or the stored copy) may still be wrapped.
+	msg = events.UnwrapMessage(msg)
 	switch {
 	case msg.GetImageMessage() != nil:
 		return msg.GetImageMessage()

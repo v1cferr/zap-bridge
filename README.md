@@ -435,6 +435,7 @@ the old behavior.
 | Thumbnail of expired media     | `state_dir/media/<chat>/<id>.thumb.jpg`                       |
 | Video frames                   | `state_dir/media/<chat>/<id>.frames/<n>.jpg`                  |
 | Animated sticker frames        | `state_dir/media/<chat>/<id>.frames/<n>.png`                  |
+| Sound of an audio sticker      | `state_dir/media/<chat>/<id>.audio`                           |
 | Metadata, transcript, captions | `media` table of `messages.db`                                |
 
 Directories are `0700` and files `0600`. Nothing leaves the machine: see the
@@ -484,7 +485,13 @@ Its queue is the `processing` column, so it resumes after a restart.
   needed, so no extra program is needed. Before any pixel is decoded, the RIFF headers are
   checked: a file over 5 MB, a canvas over 1024 px per side, more than 500 frames or more than
   64 Mpixels to decode marks the item `processing: failed` at download time, so it is never
-  queued or retried. One extraction is also limited to 30 s.
+  queued or retried. One extraction is also limited to 30 s. A decoder panic marks the item
+  `failed` instead of crashing the bridge.
+- **Audio stickers** (a sticker with a sound, sent as `audioStickerMessage`): the sticker is
+  indexed like any other, and its Opus sound is downloaded next to it as one more paced
+  download and transcribed like a voice note into the item's `transcript`. Without a
+  `whisper_model` the transcript is skipped and `processing_error` says so; if the sound
+  cannot be downloaded or its hash does not match, the sticker is kept without it.
 - **Images, static stickers and documents**: nothing; the Orca bot reads images, static
   stickers (WebP, at `path`) and PDFs itself and posts a description. `.docx`, `.xlsx` and
   the like are only kept.
@@ -694,10 +701,11 @@ Downloads one historical media message.
 
 `message_b64` is a serialized `waE2E.Message` protobuf in base64 (field 3 `imageMessage`, 7
 `documentMessage`, 8 `audioMessage`, 9 `videoMessage`, 26 `stickerMessage`, 66 `ptvMessage`,
-…, with `directPath`, `mediaKey`,
-`fileSHA256` and `fileEncSHA256`). `timestamp` is unix seconds or an RFC 3339 string. The
-request blocks until the download ends and returns the media item (below) with `status`
-`downloaded`, `expired` or `failed`.
+…, with `directPath`, `mediaKey`, `fileSHA256` and `fileEncSHA256`). Wrapped messages are
+accepted as is: ephemeral and view-once messages, `audioStickerMessage` (134) and
+`lottieStickerMessage`, documents with a caption and edits are unwrapped first. `timestamp`
+is unix seconds or an RFC 3339 string. The request blocks until the download ends and returns
+the media item (below) with `status` `downloaded`, `expired` or `failed`.
 
 Re-posting an item that is `downloaded` returns it without downloading again; a `failed` or
 `expired` one is tried again with the posted message.

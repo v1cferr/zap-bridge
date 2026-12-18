@@ -50,6 +50,9 @@ type Processor struct {
 	// Program names; empty means ffmpeg, ffprobe and whisper-cli.
 	FFmpeg, FFprobe, Whisper string
 
+	// extractSticker replaces extractStickerFrames in tests.
+	extractSticker func(ctx context.Context, path string, n int) ([]string, error)
+
 	kick chan struct{}
 }
 
@@ -155,18 +158,60 @@ func (p *Processor) process(ctx context.Context, item store.Media) result {
 		}
 		return r
 	case KindSticker:
-		if !item.Animated {
-			return result{state: store.ProcNone}
-		}
-		sctx, cancel := context.WithTimeout(ctx, stickerTimeout)
-		frames, err := extractStickerFrames(sctx, item.Path, StickerFrames)
-		cancel()
-		if err != nil {
-			return result{state: store.ProcFailed, err: err.Error()}
-		}
-		return result{state: store.ProcDone, frames: frames}
+		return p.processSticker(ctx, item)
 	}
 	return result{state: store.ProcNone}
+}
+
+// processSticker extracts the frames of an animated sticker and transcribes the sound
+// of an audio sticker. A failed frame extraction fails the item; a missing or failed
+// transcript is only noted.
+func (p *Processor) processSticker(ctx context.Context, item store.Media) result {
+	audio := stickerAudioPath(item.Path)
+	hasAudio := fileExists(audio)
+	if !item.Animated && !hasAudio {
+		return result{state: store.ProcNone}
+	}
+	r := result{state: store.ProcDone}
+	var notes []string
+	if item.Animated {
+		frames, err := p.stickerFrames(ctx, item.Path)
+		if err != nil {
+			r.state = store.ProcFailed
+			notes = append(notes, err.Error())
+		} else {
+			r.frames = frames
+		}
+	}
+	if hasAudio {
+		if why := p.noWhisper(); why != "" {
+			notes = append(notes, "transcript skipped: "+why)
+		} else if text, err := p.transcribe(ctx, audio); err != nil {
+			notes = append(notes, "transcript failed: "+err.Error())
+		} else {
+			r.transcript = text
+		}
+	}
+	r.err = strings.Join(notes, "; ")
+	return r
+}
+
+// stickerFrames extracts the frames of an animated sticker within stickerTimeout. A
+// panic in the decoder becomes an error: the item is then marked failed instead of
+// crashing the bridge, which would leave it running and requeue it at every restart.
+func (p *Processor) stickerFrames(ctx context.Context, path string) (frames []string, err error) {
+	extract := p.extractSticker
+	if extract == nil {
+		extract = extractStickerFrames
+	}
+	ctx, cancel := context.WithTimeout(ctx, stickerTimeout)
+	defer cancel()
+	defer func() {
+		if r := recover(); r != nil {
+			frames, err = nil, fmt.Errorf("sticker decoder panic: %v", r)
+		}
+	}()
+	return extract(ctx, path, StickerFrames)
 }
 
 func (p *Processor) noWhisper() string {

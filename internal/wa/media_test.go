@@ -158,3 +158,29 @@ func TestDownloadableVideoNote(t *testing.T) {
 		t.Fatalf("direct path = %q", ptv.GetDirectPath())
 	}
 }
+
+func TestDownloadableUnwrapsWrappers(t *testing.T) {
+	sticker := &waE2E.StickerMessage{DirectPath: proto.String("/v/stk")}
+	image := &waE2E.ImageMessage{DirectPath: proto.String("/v/img")}
+	for name, c := range map[string]struct {
+		msg  *waE2E.Message
+		want whatsmeow.DownloadableMessage
+	}{
+		"audio sticker": {&waE2E.Message{AudioStickerMessage: &waE2E.FutureProofMessage{
+			Message: &waE2E.Message{StickerMessage: sticker}}}, sticker},
+		"ephemeral view-once": {&waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{
+			Message: &waE2E.Message{ViewOnceMessage: &waE2E.FutureProofMessage{
+				Message: &waE2E.Message{ImageMessage: image}}}}}, image},
+	} {
+		if got := downloadable(c.msg); got != c.want {
+			t.Errorf("%s: downloadable = %v", name, got)
+		}
+		setDirectPath(c.msg, "/v/new")
+		if c.want.GetDirectPath() != "/v/new" {
+			t.Errorf("%s: direct path not set on the inner media", name)
+		}
+	}
+	if downloadable(nil) != nil {
+		t.Error("nil message")
+	}
+}

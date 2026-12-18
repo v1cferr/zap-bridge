@@ -83,10 +83,13 @@ type part struct {
 	sha256                        []byte
 	// animated and lottie describe stickers.
 	animated, lottie bool
+	// audio is the sound of an audio sticker, a second file inside the sticker.
+	audio *waE2E.AudioMessage
 }
 
 // mediaPart returns the media of msg, or false when it has none.
 func mediaPart(msg *waE2E.Message) (part, bool) {
+	msg = unwrap(msg)
 	switch {
 	case msg.GetImageMessage() != nil:
 		m := msg.GetImageMessage()
@@ -108,7 +111,8 @@ func mediaPart(msg *waE2E.Message) (part, bool) {
 	case msg.GetStickerMessage() != nil:
 		m := msg.GetStickerMessage()
 		return part{kind: KindSticker, mime: m.GetMimetype(), size: fileSize(m.GetFileLength()), sha256: m.GetFileSHA256(),
-			animated: m.GetIsAnimated(), lottie: m.GetIsLottie() || isLottieMime(m.GetMimetype())}, true
+			animated: m.GetIsAnimated(), lottie: m.GetIsLottie() || isLottieMime(m.GetMimetype()),
+			audio: m.GetAudioMessage()}, true
 	}
 	return part{}, false
 }
@@ -143,9 +147,11 @@ func isLottieMime(m string) bool {
 }
 
 // needsProcessing is the processing state a freshly downloaded item starts in: audio
-// and video are queued for transcripts and frames, animated stickers for frames.
+// and video are queued for transcripts and frames, animated stickers for frames and
+// audio stickers for the transcript of their sound.
 func needsProcessing(item store.Media) string {
-	if item.Kind == KindAudio || item.Kind == KindVideo || item.Kind == KindSticker && item.Animated {
+	if item.Kind == KindAudio || item.Kind == KindVideo ||
+		item.Kind == KindSticker && (item.Animated || fileExists(stickerAudioPath(item.Path))) {
 		return store.ProcQueued
 	}
 	return store.ProcNone
@@ -278,7 +284,60 @@ func (m *Media) Download(ctx context.Context, ref MediaRef, msg *waE2E.Message) 
 		return m.finish(ctx, item, store.MediaFailed, "save file: "+err.Error(), "", item.Raw)
 	}
 	m.Log.Info("media downloaded", "chat", chat, "id", id, "kind", item.Kind, "bytes", len(data))
+	if announced.audio != nil {
+		m.saveStickerAudio(ctx, ref, chat, id, announced.audio)
+	}
 	return m.finish(ctx, item, store.MediaDownloaded, "", path, nil)
+}
+
+// stickerAudioPath is where the sound of the audio sticker whose file is path is
+// saved: <path without extension>.audio. ffmpeg probes its format.
+func stickerAudioPath(path string) string {
+	return strings.TrimSuffix(path, filepath.Ext(path)) + ".audio"
+}
+
+// saveStickerAudio downloads the sound of an audio sticker next to the sticker, for
+// the processor to transcribe. It runs under the download gate and is paced like any
+// download. A failure is logged and leaves the sticker as it is, without a transcript.
+func (m *Media) saveStickerAudio(ctx context.Context, ref MediaRef, chat, id string, audio *waE2E.AudioMessage) {
+	if m.MaxBytes > 0 && fileSize(audio.GetFileLength()) > m.MaxBytes {
+		m.Log.Info("sticker audio skipped: too large", "chat", chat, "id", id)
+		return
+	}
+	if d := time.Until(m.last.Add(m.Interval)); d > 0 {
+		select {
+		case <-time.After(d):
+		case <-ctx.Done():
+			return
+		}
+	}
+	data, err := m.DL.DownloadMedia(ctx, ref, &waE2E.Message{AudioMessage: audio})
+	m.last = time.Now()
+	switch {
+	case err != nil:
+		m.Log.Warn("sticker audio download failed", "chat", chat, "id", id, "err", err)
+		return
+	case m.MaxBytes > 0 && int64(len(data)) > m.MaxBytes:
+		m.Log.Info("sticker audio skipped: too large", "chat", chat, "id", id)
+		return
+	}
+	if want := audio.GetFileSHA256(); len(want) > 0 {
+		if sum := sha256.Sum256(data); !bytes.Equal(want, sum[:]) {
+			m.Log.Warn("sticker audio skipped: hash mismatch", "chat", chat, "id", id)
+			return
+		}
+	}
+	if _, err := m.write(chat, id, "audio", data); err != nil {
+		m.Log.Warn("save sticker audio", "chat", chat, "id", id, "err", err)
+		return
+	}
+	m.Log.Info("sticker audio downloaded", "chat", chat, "id", id, "bytes", len(data))
+}
+
+// fileExists reports whether path is an existing regular file.
+func fileExists(path string) bool {
+	fi, err := os.Stat(path) //nolint:gosec // paths this process builds under the media dir
+	return err == nil && fi.Mode().IsRegular()
 }
 
 // finish records the outcome. raw is kept only for failures worth retrying. For a
@@ -289,6 +348,7 @@ func (m *Media) finish(ctx context.Context, item store.Media, status, errMsg, pa
 		if item.Kind == KindSticker {
 			m.checkAnimated(ctx, &item, path)
 		}
+		item.Path = path
 		proc = needsProcessing(item)
 		if item.Kind == KindSticker && item.Animated {
 			// Refuse oversized animations here, so they are never queued or decoded.
