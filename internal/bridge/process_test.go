@@ -218,3 +218,34 @@ func TestDownloadQueuesProcessing(t *testing.T) {
 		t.Fatalf("want one kick (the video), got %d", kicks)
 	}
 }
+
+// A panic while decoding a sticker marks the item failed and leaves the worker running.
+func TestStickerDecoderPanicIsFailure(t *testing.T) {
+	p, st, _, dir := newProcessor(t, false)
+	p.extractSticker = func(context.Context, string, int) ([]string, error) {
+		var frames []string
+		return frames[:1], nil // index out of range
+	}
+	path := queue(t, st, dir, "BOOM", KindSticker, "webp")
+	if err := st.SetAnimated(context.Background(), "g@g.us", "BOOM", true); err != nil {
+		t.Fatal(err)
+	}
+	queue(t, st, dir, "NEXT", KindAudio, "ogg")
+	processAll(t, p)
+
+	item, err := st.GetMedia(context.Background(), "g@g.us", "BOOM")
+	if err != nil || item.Processing != store.ProcFailed || !strings.Contains(item.ProcError, "sticker decoder panic") || item.Path != path {
+		t.Fatalf("item = %+v, %v", item, err)
+	}
+	// The worker went on to the next item.
+	if next, _ := st.GetMedia(context.Background(), "g@g.us", "NEXT"); next.Processing == store.ProcQueued {
+		t.Fatalf("next item still queued: %+v", next)
+	}
+	// Nothing is left running for RequeueInterrupted to pick up again.
+	if err := st.RequeueInterrupted(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.NextQueued(context.Background()); !errors.Is(err, store.ErrMediaNotFound) {
+		t.Fatalf("an item was requeued: %v", err)
+	}
+}

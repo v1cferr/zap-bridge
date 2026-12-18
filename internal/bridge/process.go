@@ -50,6 +50,9 @@ type Processor struct {
 	// Program names; empty means ffmpeg, ffprobe and whisper-cli.
 	FFmpeg, FFprobe, Whisper string
 
+	// extractSticker replaces extractStickerFrames in tests.
+	extractSticker func(ctx context.Context, path string, n int) ([]string, error)
+
 	kick chan struct{}
 }
 
@@ -158,15 +161,31 @@ func (p *Processor) process(ctx context.Context, item store.Media) result {
 		if !item.Animated {
 			return result{state: store.ProcNone}
 		}
-		sctx, cancel := context.WithTimeout(ctx, stickerTimeout)
-		frames, err := extractStickerFrames(sctx, item.Path, StickerFrames)
-		cancel()
+		frames, err := p.stickerFrames(ctx, item.Path)
 		if err != nil {
 			return result{state: store.ProcFailed, err: err.Error()}
 		}
 		return result{state: store.ProcDone, frames: frames}
 	}
 	return result{state: store.ProcNone}
+}
+
+// stickerFrames extracts the frames of an animated sticker within stickerTimeout. A
+// panic in the decoder becomes an error: the item is then marked failed instead of
+// crashing the bridge, which would leave it running and requeue it at every restart.
+func (p *Processor) stickerFrames(ctx context.Context, path string) (frames []string, err error) {
+	extract := p.extractSticker
+	if extract == nil {
+		extract = extractStickerFrames
+	}
+	ctx, cancel := context.WithTimeout(ctx, stickerTimeout)
+	defer cancel()
+	defer func() {
+		if r := recover(); r != nil {
+			frames, err = nil, fmt.Errorf("sticker decoder panic: %v", r)
+		}
+	}()
+	return extract(ctx, path, StickerFrames)
 }
 
 func (p *Processor) noWhisper() string {
