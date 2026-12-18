@@ -131,8 +131,9 @@ type Config struct {
 
 	// MediaMaxMB is the largest media file downloaded, in megabytes.
 	MediaMaxMB int `toml:"media_max_mb"`
-	// DownloadStickers also downloads stickers; off by default.
-	DownloadStickers bool `toml:"download_stickers"`
+	// DownloadStickers records and downloads stickers like other media. Nil (unset)
+	// means true; read it through StickersEnabled.
+	DownloadStickers *bool `toml:"download_stickers"`
 	// WhisperModel is the path of a whisper.cpp ggml model. Empty disables transcripts.
 	WhisperModel string `toml:"whisper_model"`
 	// TranscribeLanguage is the whisper language code ("pt", "en", "auto", ...).
@@ -341,6 +342,9 @@ func checkLoopback(addr string) error {
 	}
 	return nil
 }
+
+// StickersEnabled reports whether stickers are recorded and downloaded (default true).
+func (c *Config) StickersEnabled() bool { return c.DownloadStickers == nil || *c.DownloadStickers }
 
 // ReplyTriggerEnabled reports whether a reply to the bot calls it (default true).
 func (c *Config) ReplyTriggerEnabled() bool { return c.ReplyTrigger == nil || *c.ReplyTrigger }

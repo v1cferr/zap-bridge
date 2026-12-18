@@ -1,9 +1,13 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"mime"
@@ -76,6 +80,9 @@ type part struct {
 	kind, mime, fileName, caption string
 	size                          int64
 	thumbnail                     []byte
+	sha256                        []byte
+	// animated and lottie describe stickers.
+	animated, lottie bool
 }
 
 // mediaPart returns the media of msg, or false when it has none.
@@ -83,23 +90,36 @@ func mediaPart(msg *waE2E.Message) (part, bool) {
 	switch {
 	case msg.GetImageMessage() != nil:
 		m := msg.GetImageMessage()
-		return part{KindImage, m.GetMimetype(), "", m.GetCaption(), fileSize(m.GetFileLength()), m.GetJPEGThumbnail()}, true
-	case msg.GetVideoMessage() != nil:
-		m := msg.GetVideoMessage()
-		return part{KindVideo, m.GetMimetype(), "", m.GetCaption(), fileSize(m.GetFileLength()), m.GetJPEGThumbnail()}, true
+		return part{kind: KindImage, mime: m.GetMimetype(), caption: m.GetCaption(), size: fileSize(m.GetFileLength()),
+			thumbnail: m.GetJPEGThumbnail(), sha256: m.GetFileSHA256()}, true
+	case videoOf(msg) != nil:
+		m := videoOf(msg)
+		return part{kind: KindVideo, mime: m.GetMimetype(), caption: m.GetCaption(), size: fileSize(m.GetFileLength()),
+			thumbnail: m.GetJPEGThumbnail(), sha256: m.GetFileSHA256()}, true
 	case msg.GetAudioMessage() != nil:
 		m := msg.GetAudioMessage()
-		return part{KindAudio, m.GetMimetype(), "", "", fileSize(m.GetFileLength()), nil}, true
+		return part{kind: KindAudio, mime: m.GetMimetype(), size: fileSize(m.GetFileLength()), sha256: m.GetFileSHA256()}, true
 	case msg.GetDocumentMessage() != nil:
 		m := msg.GetDocumentMessage()
-		return part{KindDocument, m.GetMimetype(), m.GetFileName(), m.GetCaption(), fileSize(m.GetFileLength()), m.GetJPEGThumbnail()}, true
+		return part{kind: KindDocument, mime: m.GetMimetype(), fileName: m.GetFileName(), caption: m.GetCaption(),
+			size: fileSize(m.GetFileLength()), thumbnail: m.GetJPEGThumbnail(), sha256: m.GetFileSHA256()}, true
 	case msg.GetDocumentWithCaptionMessage().GetMessage().GetDocumentMessage() != nil:
 		return mediaPart(msg.GetDocumentWithCaptionMessage().GetMessage())
 	case msg.GetStickerMessage() != nil:
 		m := msg.GetStickerMessage()
-		return part{KindSticker, m.GetMimetype(), "", "", fileSize(m.GetFileLength()), nil}, true
+		return part{kind: KindSticker, mime: m.GetMimetype(), size: fileSize(m.GetFileLength()), sha256: m.GetFileSHA256(),
+			animated: m.GetIsAnimated(), lottie: m.GetIsLottie() || isLottieMime(m.GetMimetype())}, true
 	}
 	return part{}, false
+}
+
+// videoOf returns the video of msg: a regular video (GIFs included, they are videos
+// with GifPlayback set) or a video note (PTV), or nil.
+func videoOf(msg *waE2E.Message) *waE2E.VideoMessage {
+	if v := msg.GetVideoMessage(); v != nil {
+		return v
+	}
+	return msg.GetPtvMessage()
 }
 
 // fileSize converts a protobuf file length to int64, clamping at
@@ -111,12 +131,47 @@ func fileSize(v uint64) int64 {
 	return int64(v)
 }
 
-// needsProcessing is the processing state a freshly downloaded item of kind starts in.
-func needsProcessing(kind string) string {
-	if kind == KindAudio || kind == KindVideo {
+// ErrLottieSticker is the error recorded for Lottie (vector animation) stickers,
+// which zap-bridge cannot render.
+const ErrLottieSticker = "unsupported lottie sticker"
+
+// isLottieMime reports a Lottie sticker MIME type. WhatsApp sends them as
+// application/was (a zipped Lottie JSON); application/json+lottie is the other name.
+func isLottieMime(m string) bool {
+	base, _, _ := mime.ParseMediaType(m)
+	return base == "application/was" || strings.Contains(base, "lottie")
+}
+
+// needsProcessing is the processing state a freshly downloaded item starts in: audio
+// and video are queued for transcripts and frames, animated stickers for frames.
+func needsProcessing(item store.Media) string {
+	if item.Kind == KindAudio || item.Kind == KindVideo || item.Kind == KindSticker && item.Animated {
 		return store.ProcQueued
 	}
 	return store.ProcNone
+}
+
+// animatedWebP reports whether data starts like an animated WebP: a VP8X chunk with
+// the animation flag.
+func animatedWebP(head []byte) bool {
+	return len(head) >= 21 && string(head[0:4]) == "RIFF" && string(head[8:12]) == "WEBP" &&
+		string(head[12:16]) == "VP8X" && head[20]&0x02 != 0
+}
+
+// fileAnimated reads the head of a downloaded sticker to tell whether it is animated;
+// the message's IsAnimated flag is not always set.
+func fileAnimated(path string) (bool, error) {
+	f, err := os.Open(path) //nolint:gosec // a file this process wrote under the media dir
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	head := make([]byte, 21)
+	n, err := io.ReadFull(f, head)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	return animatedWebP(head[:n]), nil
 }
 
 // Record stores a media item for msg if it carries media worth keeping. It returns the
@@ -134,7 +189,10 @@ func (m *Media) Record(ctx context.Context, ref MediaRef, ts time.Time, msg *waE
 	item := store.Media{
 		Chat: normalize(ref.Chat).String(), ID: ref.ID, Sender: ref.Sender.ToNonAD().String(),
 		Timestamp: ts.UTC(), Kind: p.kind, Mime: p.mime, FileName: p.fileName, Caption: p.caption,
-		Size: p.size, Status: store.MediaPending, Raw: raw,
+		Size: p.size, Status: store.MediaPending, Raw: raw, Animated: p.animated,
+	}
+	if len(p.sha256) > 0 {
+		item.FileSHA256 = hex.EncodeToString(p.sha256)
 	}
 	if _, err := m.Store.AddMedia(ctx, item); err != nil {
 		return store.Media{}, false, err
@@ -148,6 +206,15 @@ func (m *Media) Record(ctx context.Context, ref MediaRef, ts time.Time, msg *waE
 // (a fresh copy from the caller may carry a newer download path).
 func (m *Media) Download(ctx context.Context, ref MediaRef, msg *waE2E.Message) (store.Media, error) {
 	chat, id := normalize(ref.Chat).String(), ref.ID
+	if p, _ := mediaPart(msg); p.kind == KindSticker && p.lottie {
+		// Nothing here can render a Lottie animation: record it without waiting for
+		// the download gate, and never download it.
+		item, err := m.Store.GetMedia(ctx, chat, id)
+		if err != nil || item.Status == store.MediaDownloaded {
+			return item, err
+		}
+		return m.finish(ctx, item, store.MediaFailed, ErrLottieSticker, "", nil)
+	}
 	if err := m.wait(ctx); err != nil {
 		return store.Media{}, err
 	}
@@ -173,6 +240,11 @@ func (m *Media) Download(ctx context.Context, ref MediaRef, msg *waE2E.Message) 
 	} else if raw, err := proto.Marshal(msg); err == nil {
 		item.Raw = raw
 	}
+	announced, _ := mediaPart(msg)
+	if announced.kind == KindSticker && announced.lottie {
+		// A stored Lottie message (a restart between recording and finishing it).
+		return m.finish(ctx, item, store.MediaFailed, ErrLottieSticker, "", nil)
+	}
 	if m.MaxBytes > 0 && item.Size > m.MaxBytes {
 		return m.finish(ctx, item, store.MediaFailed,
 			fmt.Sprintf("too large: %d MB, media_max_mb is %d", item.Size>>20, m.MaxBytes>>20), "", item.Raw)
@@ -196,6 +268,11 @@ func (m *Media) Download(ctx context.Context, ref MediaRef, msg *waE2E.Message) 
 		return m.finish(ctx, item, store.MediaFailed,
 			fmt.Sprintf("too large: %d MB, media_max_mb is %d", len(data)>>20, m.MaxBytes>>20), "", item.Raw)
 	}
+	sum := sha256.Sum256(data)
+	if len(announced.sha256) > 0 && !bytes.Equal(announced.sha256, sum[:]) {
+		return m.finish(ctx, item, store.MediaFailed, "file hash does not match the announced fileSHA256", "", item.Raw)
+	}
+	item.FileSHA256 = hex.EncodeToString(sum[:])
 	path, err := m.write(chat, id, extension(item.Mime, item.FileName), data)
 	if err != nil {
 		return m.finish(ctx, item, store.MediaFailed, "save file: "+err.Error(), "", item.Raw)
@@ -204,19 +281,61 @@ func (m *Media) Download(ctx context.Context, ref MediaRef, msg *waE2E.Message) 
 	return m.finish(ctx, item, store.MediaDownloaded, "", path, nil)
 }
 
-// finish records the outcome. raw is kept only for failures worth retrying.
+// finish records the outcome. raw is kept only for failures worth retrying. For a
+// download, item.FileSHA256 must be the hash computed from the file.
 func (m *Media) finish(ctx context.Context, item store.Media, status, errMsg, path string, raw []byte) (store.Media, error) {
-	proc := store.ProcNone
+	proc, procErr := store.ProcNone, ""
 	if status == store.MediaDownloaded {
-		proc = needsProcessing(item.Kind)
+		if item.Kind == KindSticker {
+			m.checkAnimated(ctx, &item, path)
+		}
+		proc = needsProcessing(item)
+		if item.Kind == KindSticker && item.Animated {
+			// Refuse oversized animations here, so they are never queued or decoded.
+			if _, err := checkStickerFile(path); err != nil {
+				proc, procErr = store.ProcFailed, err.Error()
+				m.Log.Warn("animated sticker refused", "chat", item.Chat, "id", item.ID, "err", err)
+			}
+		}
 	}
 	if err := m.Store.SetMediaDownload(ctx, item.Chat, item.ID, status, errMsg, path, proc, raw); err != nil {
 		return item, err
+	}
+	if procErr != "" {
+		if err := m.Store.SetProcessing(ctx, item.Chat, item.ID, proc, procErr); err != nil {
+			return item, err
+		}
+	}
+	if status == store.MediaDownloaded {
+		inherited, err := m.Store.SetVerifiedHash(ctx, item.Chat, item.ID, item.FileSHA256)
+		if err != nil {
+			return item, err
+		}
+		if inherited {
+			m.Log.Info("description inherited by file hash", "chat", item.Chat, "id", item.ID)
+		}
 	}
 	if proc == store.ProcQueued && m.OnQueued != nil {
 		m.OnQueued()
 	}
 	return m.Store.GetMedia(ctx, item.Chat, item.ID)
+}
+
+// checkAnimated corrects item.Animated from the sticker file at path.
+func (m *Media) checkAnimated(ctx context.Context, item *store.Media, path string) {
+	animated, err := fileAnimated(path)
+	if err != nil {
+		m.Log.Warn("read sticker header", "chat", item.Chat, "id", item.ID, "err", err)
+		return
+	}
+	if animated == item.Animated {
+		return
+	}
+	if err := m.Store.SetAnimated(ctx, item.Chat, item.ID, animated); err != nil {
+		m.Log.Warn("set sticker animated", "chat", item.Chat, "id", item.ID, "err", err)
+		return
+	}
+	item.Animated = animated
 }
 
 // wait takes the download gate and sleeps until Interval has passed since the last download.

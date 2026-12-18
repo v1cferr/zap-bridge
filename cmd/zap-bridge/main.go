@@ -348,7 +348,7 @@ func runBridge(ctx context.Context, opts options) error {
 		SenderPolicy: cfg.SenderPolicy, MonthlyQuota: cfg.MonthlyQuota, QuotaText: cfg.QuotaText,
 		Media: &bridge.Media{
 			Store: st, DL: cli, Dir: filepath.Join(cfg.StateDir, "media"),
-			MaxBytes: cfg.MediaMaxBytes(), Stickers: cfg.DownloadStickers,
+			MaxBytes: cfg.MediaMaxBytes(), Stickers: cfg.StickersEnabled(),
 			Interval: bridge.DefaultDownloadInterval, ImportRoot: cfg.ImportRoot, Log: logger,
 		},
 		Processor: &bridge.Processor{

@@ -2,6 +2,8 @@ package bridge
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -69,10 +71,12 @@ func (m *Media) Import(ctx context.Context, item store.Media, src string) (store
 	if err != nil || stored.Status == store.MediaDownloaded {
 		return stored, err
 	}
-	path, err := m.writeFrom(item.Chat, item.ID, ext, f)
+	h := sha256.New()
+	path, err := m.writeFrom(item.Chat, item.ID, ext, io.TeeReader(f, h))
 	if err != nil {
 		return store.Media{}, err
 	}
+	stored.FileSHA256 = hex.EncodeToString(h.Sum(nil))
 	m.Log.Info("media imported", "chat", item.Chat, "id", item.ID, "kind", stored.Kind, "bytes", fi.Size())
 	return m.finish(ctx, stored, store.MediaDownloaded, "", path, stored.Raw)
 }

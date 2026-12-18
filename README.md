@@ -336,7 +336,7 @@ $EDITOR ~/.config/zap-bridge/config.toml
 | `listen`                  | `127.0.0.1:8787`            | HTTP API address. Loopback only.                                          |
 | `state_dir`               | `~/.local/state/zap-bridge` | Session and message databases (`$XDG_STATE_HOME` honored).                |
 | `media_max_mb`            | `64`                        | Largest media file downloaded, in MB.                                     |
-| `download_stickers`       | `false`                     | Also download stickers.                                                   |
+| `download_stickers`       | `true`                      | Download stickers; animated ones get 3 frames. `false` skips them.        |
 | `whisper_model`           | empty (no transcripts)      | whisper.cpp ggml model path. `ZAP_BRIDGE_WHISPER_MODEL` wins.             |
 | `transcribe_language`     | `pt`                        | whisper language code (`pt`, `en`, …, or `auto`).                         |
 | `video_frames`            | `4`                         | Evenly spaced frames extracted from each video (1-32).                    |
@@ -422,6 +422,11 @@ alone. zap-bridge keeps a local copy of each item plus text the bot can use: a t
 audio and video, frames for video, and a description the bot itself writes after looking at
 an image or a PDF.
 
+**Behavior change:** stickers used to be skipped unless `download_stickers = true`. They
+are now downloaded by default, like other media: a served group's stickers fill the media
+directory and, when animated, the processing queue. Set `download_stickers = false` to keep
+the old behavior.
+
 ### What is stored where
 
 | What                           | Where                                                         |
@@ -429,6 +434,7 @@ an image or a PDF.
 | Media file                     | `state_dir/media/<chat>/<id>.<ext>`                           |
 | Thumbnail of expired media     | `state_dir/media/<chat>/<id>.thumb.jpg`                       |
 | Video frames                   | `state_dir/media/<chat>/<id>.frames/<n>.jpg`                  |
+| Animated sticker frames        | `state_dir/media/<chat>/<id>.frames/<n>.png`                  |
 | Metadata, transcript, captions | `media` table of `messages.db`                                |
 
 Directories are `0700` and files `0600`. Nothing leaves the machine: see the
@@ -436,9 +442,13 @@ Directories are `0700` and files `0600`. Nothing leaves the machine: see the
 
 ### How items get there
 
-- **New messages** in active groups: images, videos, audio (voice notes included) and
-  documents are downloaded as soon as they arrive. Stickers are skipped unless
-  `download_stickers = true`; files larger than `media_max_mb` are recorded as `failed`.
+- **New messages** in served groups: images, videos (GIFs and round video notes included),
+  audio (voice notes included), documents and stickers are downloaded as soon as they arrive.
+  `download_stickers = false` skips stickers. Files larger than `media_max_mb` are recorded as
+  `failed`. A downloaded file whose SHA-256 does not match the `fileSHA256` the message
+  announced is recorded as `failed` too. Lottie stickers (`application/was`, vector
+  animations) are recorded as `failed` with `"error": "unsupported lottie sticker"` and never
+  downloaded.
 - **History**: the Orca bot posts old media messages to `POST /media/fetch`. These items are
   not in the messages table, only in the media table.
 - Downloads run one at a time, at least 2 s apart, through the bridge's single connection.
@@ -458,8 +468,8 @@ Download status (`status`): `pending`, `downloaded`, `expired` or `failed` (`err
 
 ### Pre-processing
 
-A background worker processes downloaded audio and video one at a time. Its queue is the
-`processing` column, so it resumes after a restart.
+A background worker processes downloaded audio, video and animated stickers one at a time.
+Its queue is the `processing` column, so it resumes after a restart.
 
 - **Audio and voice notes**: converted to 16 kHz WAV with ffmpeg and transcribed locally by
   whisper.cpp (`whisper-cli`) in `transcribe_language` (default `pt`). Without a
@@ -467,8 +477,17 @@ A background worker processes downloaded audio and video one at a time. Its queu
 - **Video**: `video_frames` (default 4) evenly spaced JPEG frames, plus a transcript of the
   audio track. A video without audio keeps its frames; `processing_error` notes the missing
   transcript.
-- **Images and documents**: nothing; the Orca bot reads images and PDFs itself and posts a
-  description. `.docx`, `.xlsx` and the like are only kept.
+- **Animated stickers** (multi-frame WebP): 3 evenly spaced PNG frames, composited the way a
+  player shows them (blending and disposal applied). `animated` is set from the message and
+  checked against the file's header. Frames are decoded in-process with
+  `golang.org/x/image/webp`, one at a time onto a single canvas, stopping at the last frame
+  needed, so no extra program is needed. Before any pixel is decoded, the RIFF headers are
+  checked: a file over 5 MB, a canvas over 1024 px per side, more than 500 frames or more than
+  64 Mpixels to decode marks the item `processing: failed` at download time, so it is never
+  queued or retried. One extraction is also limited to 30 s.
+- **Images, static stickers and documents**: nothing; the Orca bot reads images, static
+  stickers (WebP, at `path`) and PDFs itself and posts a description. `.docx`, `.xlsx` and
+  the like are only kept.
 
 Processing state (`processing`): `none`, `queued`, `running`, `done`, `skipped` or `failed`
 (`processing_error` says why).
@@ -656,8 +675,8 @@ A message with a stored media item also carries a short summary:
 }
 ```
 
-`file_name` (documents) and `description` appear only when present. Use `GET /media` for the
-transcript and frames.
+`file_name` (documents), `animated` and `frames` (animated stickers, videos) and
+`description` appear only when present. Use `GET /media` for the transcript.
 
 ### `POST /media/fetch`
 
@@ -674,7 +693,8 @@ Downloads one historical media message.
 ```
 
 `message_b64` is a serialized `waE2E.Message` protobuf in base64 (field 3 `imageMessage`, 7
-`documentMessage`, 8 `audioMessage`, 9 `videoMessage`, …, with `directPath`, `mediaKey`,
+`documentMessage`, 8 `audioMessage`, 9 `videoMessage`, 26 `stickerMessage`, 66 `ptvMessage`,
+…, with `directPath`, `mediaKey`,
 `fileSHA256` and `fileEncSHA256`). `timestamp` is unix seconds or an RFC 3339 string. The
 request blocks until the download ends and returns the media item (below) with `status`
 `downloaded`, `expired` or `failed`.
@@ -760,6 +780,7 @@ Each item:
   "mime": "video/mp4",
   "caption": "Lunch at grandma's",
   "size": 2483120,
+  "file_sha256": "5c1d9e0f…",
   "path": "/home/me/.local/state/zap-bridge/media/120363000000000000@g.us/3EB0C767D26A1D8E6E2C.mp4",
   "status": "downloaded",
   "processing": "done",
@@ -772,15 +793,18 @@ Each item:
 }
 ```
 
-Empty optional fields (`file_name`, `caption`, `error`, `processing_error`, `transcript`,
-`frames`, `description`, `described_at`) are left out. An `expired` item whose `path` is the
-message's thumbnail has `"thumbnail_only": true`; the GET `/messages` summary carries the same
-flag.
+Empty optional fields (`file_name`, `caption`, `file_sha256`, `animated`, `error`,
+`processing_error`, `transcript`, `frames`, `description`, `described_at`) are left out.
+`file_sha256` is the hex SHA-256 of the file: as the message announces it until the item is
+downloaded, then as computed from the file itself. `animated` marks an animated sticker. An
+`expired` item whose `path` is the message's thumbnail has `"thumbnail_only": true`; the GET
+`/messages` summary carries the same flag.
 
 ### `GET /media/file?chat=&id=&frame=`
 
 Serves the item's file with its MIME type: the media itself, the thumbnail when the item is
-`expired`, or video frame `n` (0-based) with `frame=n`. 403 for a group that is not served,
+`expired`, or frame `n` (0-based) with `frame=n`: a JPEG for a video, a PNG for an animated
+sticker. 403 for a group that is not served,
 404 for an unknown item or frame, or an item without a file.
 
 ### `POST /media/description`
@@ -791,6 +815,14 @@ Serves the item's file with its MIME type: the media itself, the thumbnail when 
 
 Stores the bot's description and sets `described_at`; returns the item. 400 for an empty
 description, 403 for a group that is not served, 404 for an unknown item.
+
+Descriptions of stickers and images are cached by `file_sha256` within a chat: saving one also
+fills every undescribed, downloaded sticker or image of the same chat with the same hash, and
+a new item of that chat whose download succeeded, with the hash checked against the file,
+arrives with that description (and `described_at`). The cache never crosses chats, so a
+description written in an owner-member group never reaches a group served to its members, and
+a message that only announces a hash learns nothing. Items that already have a description
+keep it. Other kinds keep per-item descriptions.
 
 ### `GET /quota?month=`
 

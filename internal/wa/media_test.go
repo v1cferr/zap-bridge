@@ -146,3 +146,15 @@ func TestOtherErrorsAreNotRetried(t *testing.T) {
 		t.Fatal("only 403/404/410 trigger a media retry")
 	}
 }
+
+func TestDownloadableVideoNote(t *testing.T) {
+	ptv := &waE2E.VideoMessage{DirectPath: proto.String("/v/ptv")}
+	msg := &waE2E.Message{PtvMessage: ptv}
+	if downloadable(msg) != ptv {
+		t.Fatal("a video note must be downloadable")
+	}
+	setDirectPath(msg, "/v/new")
+	if ptv.GetDirectPath() != "/v/new" {
+		t.Fatalf("direct path = %q", ptv.GetDirectPath())
+	}
+}

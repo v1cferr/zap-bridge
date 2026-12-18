@@ -159,3 +159,34 @@ func videoMessage() *waE2E.Message {
 		Mimetype: proto.String("video/mp4"), FileLength: proto.Uint64(8), DirectPath: proto.String("/v/v"),
 	}}
 }
+
+// GIFs are VideoMessages with GifPlayback; video notes (PTV, round videos) are
+// VideoMessages in Message.PtvMessage. Both are indexed and processed as video.
+func TestGifAndVideoNoteAreVideo(t *testing.T) {
+	b, _, _ := newTestBridge(t)
+	dl := withMedia(t, b)
+	ctx := context.Background()
+	video := func() *waE2E.VideoMessage {
+		return &waE2E.VideoMessage{Mimetype: proto.String("video/mp4"), DirectPath: proto.String("/v/v"), FileLength: proto.Uint64(8)}
+	}
+	gif := video()
+	gif.GifPlayback = proto.Bool(true)
+	b.HandleMessage(ctx, mediaEvt(allowedGroup, bobPhone, "GIF1", &waE2E.Message{VideoMessage: gif}))
+	b.HandleMessage(ctx, mediaEvt(allowedGroup, bobPhone, "PTV1", &waE2E.Message{PtvMessage: video()}))
+	b.Wait()
+
+	for _, id := range []string{"GIF1", "PTV1"} {
+		item, err := b.Store.GetMedia(ctx, allowedGroup.String(), id)
+		if err != nil || item.Kind != KindVideo || item.Status != store.MediaDownloaded ||
+			item.Processing != store.ProcQueued || filepath.Ext(item.Path) != ".mp4" {
+			t.Fatalf("%s = %+v, %v", id, item, err)
+		}
+		msg, err := b.Store.Get(ctx, allowedGroup.String(), id)
+		if err != nil || msg.Kind != KindVideo {
+			t.Fatalf("%s message = %+v, %v", id, msg, err)
+		}
+	}
+	if dl.calls != 2 {
+		t.Fatalf("want 2 downloads, got %d", dl.calls)
+	}
+}

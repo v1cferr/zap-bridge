@@ -151,6 +151,8 @@ func downloadable(msg *waE2E.Message) whatsmeow.DownloadableMessage {
 		return msg.GetImageMessage()
 	case msg.GetVideoMessage() != nil:
 		return msg.GetVideoMessage()
+	case msg.GetPtvMessage() != nil:
+		return msg.GetPtvMessage()
 	case msg.GetAudioMessage() != nil:
 		return msg.GetAudioMessage()
 	case msg.GetDocumentMessage() != nil:

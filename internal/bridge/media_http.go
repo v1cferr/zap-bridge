@@ -257,6 +257,9 @@ func (b *Bridge) handleMediaFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		path, ctype = item.Frames[n], "image/jpeg"
+		if filepath.Ext(path) == ".png" {
+			ctype = "image/png" // animated sticker frames
+		}
 	}
 	if path == "" {
 		writeError(w, http.StatusNotFound, "no file for this item (status "+item.Status+")")
@@ -303,11 +306,15 @@ func (b *Bridge) handleMediaDescription(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "description is empty")
 		return
 	}
-	if err := b.Store.SetDescription(r.Context(), item.Chat, item.ID, desc, time.Now().UTC()); err != nil {
+	shared, err := b.Store.SetDescription(r.Context(), item.Chat, item.ID, desc, time.Now().UTC())
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	item, err := b.Store.GetMedia(r.Context(), item.Chat, item.ID)
+	if shared > 0 {
+		b.Log.Info("description shared by file hash", "chat", item.Chat, "id", item.ID, "items", shared)
+	}
+	item, err = b.Store.GetMedia(r.Context(), item.Chat, item.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
