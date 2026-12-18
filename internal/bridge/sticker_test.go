@@ -426,3 +426,60 @@ func TestStickerDescriptionCache(t *testing.T) {
 		t.Fatalf("F2 error = %q", m.Error)
 	}
 }
+
+// audioSticker has the shape of the audio stickers WhatsApp sent on 2026-12-18:
+// Message.audioStickerMessage (field 134, a FutureProofMessage) around a
+// stickerMessage (an animated WebP) that nests an Opus audio part. Keys and paths
+// are fake.
+func audioSticker(webp, ogg []byte) *waE2E.Message {
+	msg := stickerMessage(webp, true)
+	audioSum := sha256.Sum256(ogg)
+	msg.StickerMessage.Audio = &waE2E.StickerMessage_AudioMessage{AudioMessage: &waE2E.AudioMessage{
+		Mimetype: proto.String("audio/ogg; codecs=opus"), DirectPath: proto.String("/v/fake-audio"),
+		MediaKey: []byte("fake-audio-key"), FileSHA256: audioSum[:], FileLength: proto.Uint64(uint64(len(ogg))),
+		Seconds: proto.Uint32(2),
+	}}
+	return &waE2E.Message{AudioStickerMessage: &waE2E.FutureProofMessage{Message: msg}}
+}
+
+func TestWrappedMediaIsUnwrapped(t *testing.T) {
+	b, _, _ := newTestBridge(t)
+	dl := withMedia(t, b)
+	b.Media.Stickers = true
+	ctx := context.Background()
+
+	// POST /media/fetch takes the raw message, wrappers included.
+	dl.data = animatedSticker(t)
+	rec, out := doJSON(t, b.Handler(), "POST", "/media/fetch",
+		fetchBody(t, allowedGroup.String(), "AUDSTK", audioSticker(animatedSticker(t), []byte("OGG"))))
+	if rec.Code != http.StatusOK || out["kind"] != KindSticker || out["status"] != store.MediaDownloaded || out["animated"] != true {
+		t.Fatalf("fetch audio sticker: %d %v", rec.Code, out)
+	}
+
+	// Ephemeral and view-once wrappers, live and fetched.
+	dl.data = []byte("JPEGDATA")
+	image := imageMessage("wrapped", 8)
+	ephemeral := &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{Message: image}}
+	viewOnce := &waE2E.Message{ViewOnceMessageV2: &waE2E.FutureProofMessage{
+		Message: &waE2E.Message{ImageMessage: proto.Clone(image.ImageMessage).(*waE2E.ImageMessage)},
+	}}
+	rec, out = doJSON(t, b.Handler(), "POST", "/media/fetch", fetchBody(t, allowedGroup.String(), "EPH", ephemeral))
+	if rec.Code != http.StatusOK || out["kind"] != KindImage || out["caption"] != "wrapped" {
+		t.Fatalf("fetch ephemeral: %d %v", rec.Code, out)
+	}
+	b.HandleMessage(ctx, mediaEvt(allowedGroup, bobPhone, "VO", viewOnce))
+	b.Wait()
+	if item, err := b.Store.GetMedia(ctx, allowedGroup.String(), "VO"); err != nil || item.Kind != KindImage || item.Status != store.MediaDownloaded {
+		t.Fatalf("view-once = %+v, %v", item, err)
+	}
+	if m, err := b.Store.Get(ctx, allowedGroup.String(), "VO"); err != nil || m.Kind != KindImage || m.Text != "wrapped" {
+		t.Fatalf("view-once message = %+v, %v", m, err)
+	}
+	lottie := stickerMessage(nil, true)
+	lottie.StickerMessage.IsLottie = proto.Bool(true)
+	rec, out = doJSON(t, b.Handler(), "POST", "/media/fetch", fetchBody(t, allowedGroup.String(), "LOT",
+		&waE2E.Message{LottieStickerMessage: &waE2E.FutureProofMessage{Message: lottie}}))
+	if rec.Code != http.StatusOK || out["error"] != ErrLottieSticker {
+		t.Fatalf("fetch lottie wrapper: %d %v", rec.Code, out)
+	}
+}

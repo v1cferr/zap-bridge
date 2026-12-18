@@ -87,6 +87,7 @@ type part struct {
 
 // mediaPart returns the media of msg, or false when it has none.
 func mediaPart(msg *waE2E.Message) (part, bool) {
+	msg = unwrap(msg)
 	switch {
 	case msg.GetImageMessage() != nil:
 		m := msg.GetImageMessage()
