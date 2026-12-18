@@ -26,7 +26,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Prefix != DefaultPrefix || cfg.Listen != DefaultListen || cfg.StateDir == "" {
 		t.Fatalf("defaults not applied: %+v", cfg)
 	}
-	if cfg.MediaMaxMB != 64 || cfg.MediaMaxBytes() != 64<<20 || cfg.DownloadStickers ||
+	if cfg.MediaMaxMB != 64 || cfg.MediaMaxBytes() != 64<<20 || !cfg.StickersEnabled() ||
 		cfg.TranscribeLanguage != "pt" || cfg.VideoFrames != 4 || cfg.WhisperModel != "" {
 		t.Fatalf("media defaults not applied: %+v", cfg)
 	}
@@ -117,7 +117,7 @@ func TestMediaConfig(t *testing.T) {
 	t.Setenv(WhisperModelEnv, "")
 	path := writeConfig(t, `
 media_max_mb = 16
-download_stickers = true
+download_stickers = false
 whisper_model = "/models/ggml-small.bin"
 transcribe_language = "auto"
 video_frames = 6
@@ -127,7 +127,7 @@ import_root = "/home/me/zapfast"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.MediaMaxBytes() != 16<<20 || !cfg.DownloadStickers || cfg.WhisperModel != "/models/ggml-small.bin" ||
+	if cfg.MediaMaxBytes() != 16<<20 || cfg.StickersEnabled() || cfg.WhisperModel != "/models/ggml-small.bin" ||
 		cfg.TranscribeLanguage != "auto" || cfg.VideoFrames != 6 || cfg.ImportRoot != "/home/me/zapfast" {
 		t.Fatalf("unexpected media config: %+v", cfg)
 	}
