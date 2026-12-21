@@ -23,7 +23,7 @@ buildGoModule {
     ];
   };
 
-  vendorHash = "sha256-9D73cXIT/XA/0XafoDQ3Z/R6dKN1yCW42RvrgZePRgk=";
+  vendorHash = "sha256-dndcLGlMQw/l8C/e7oMRwWc3DtppsHCdZTNTNrXjK2Y=";
 
   subPackages = [ "cmd/zap-bridge" ];
 
