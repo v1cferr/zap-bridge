@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/mdp/qrterminal/v4 v4.0.0
-	go.mau.fi/whatsmeow v0.0.0-20261216173742-6986d8707c02
+	go.mau.fi/whatsmeow v0.0.0-20261222190848-64f7de68a738
 	golang.org/x/image v0.49.0
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
